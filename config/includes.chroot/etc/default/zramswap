@@ -1,0 +1,4 @@
+# ماہی ZRAM Compressed RAM Swap Configuration
+ALGO=zstd
+PERCENT=50
+PRIORITY=100

@@ -1,0 +1,15 @@
+button-title=ماہی
+button-icon=/usr/share/pixmaps/mahi/mahi-logo.png
+show-button-title=true
+show-button-icon=true
+launcher-show-name=true
+launcher-show-description=true
+launcher-show-tooltip=true
+view-mode=0
+sort-categories=true
+position-search-alternate=true
+position-commands-alternate=true
+position-categories-alternate=true
+menu-width=520
+menu-height=580
+menu-opacity=97

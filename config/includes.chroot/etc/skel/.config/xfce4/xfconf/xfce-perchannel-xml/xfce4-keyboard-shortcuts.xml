@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-keyboard-shortcuts" version="1.0">
+  <property name="commands" type="empty">
+    <property name="custom" type="empty">
+      <property name="override" type="bool" value="true"/>
+      <!-- Super+Space: ماہی Autonomous AI Assistant Overlay -->
+      <property name="&lt;Super&gt;space" type="string" value="/usr/local/bin/mahi-assistant-gui"/>
+      <!-- Ctrl+Alt+K: Emergency Kill-Switch halting autonomous GUI/CLI control -->
+      <property name="&lt;Primary&gt;&lt;Alt&gt;k" type="string" value="bash -c 'touch /tmp/mahi-agent-kill &amp;&amp; notify-send -u critical -i dialog-warning &quot;ماہی Kill-Switch&quot; &quot;Autonomous control immediately halted.&quot;'"/>
+      <!-- Super+Return: QTerminal -->
+      <property name="&lt;Super&gt;Return" type="string" value="qterminal"/>
+      <!-- Super+E: Thunar File Manager -->
+      <property name="&lt;Super&gt;e" type="string" value="thunar"/>
+      <!-- Super+L: Tri-Lingual Switcher GUI -->
+      <property name="&lt;Super&gt;l" type="string" value="/usr/local/bin/mahi-lang --gui"/>
+      <!-- Super+P: Performance Governor Menu -->
+      <property name="&lt;Super&gt;p" type="string" value="/usr/local/bin/perf-mode --menu"/>
+    </property>
+  </property>
+</channel>

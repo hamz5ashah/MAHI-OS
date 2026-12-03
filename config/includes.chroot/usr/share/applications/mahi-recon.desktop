@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Recon Console (Nmap + Masscan)
+Comment=Interactive network reconnaissance console preloaded with nmap, masscan, and ws-cap hints
+Exec=qterminal -e zsh -ic 'echo -e "\033[1;36m━━━ ماہی Recon Console ━━━\033[0m\n  nmap -sC -sV <target>\n  sudo masscan -p1-65535 --rate 10000 <cidr>\n  ws-cap live -i eth0 -f \"http or dns\"\n"; exec zsh'
+Icon=utilities-terminal
+Terminal=false
+Categories=Network;Security;System;
+StartupNotify=true

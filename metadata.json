@@ -1,0 +1,6 @@
+{
+  "name": "ماہی",
+  "description": "Production-ready Debian live-build x86_64 Linux OS project (mahi.iso) with dual GUI/CLI architecture, tri-lingual English/Urdu/Roman Urdu support, offensive security suite, Plymouth video boot splash, and autonomous multi-provider AI agent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

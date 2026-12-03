@@ -1,0 +1,5 @@
+Command=/usr/local/bin/mahi-lang --panel
+UseLabel=0
+Text=(lang)
+UpdatePeriod=2000
+Font=Noto Sans Bold 10

@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""
+ماہی Tri-Lingual System Language Switcher (/usr/local/bin/mahi-lang)
+Supports English (en), اردو (ur, RTL), and Roman Urdu (roman-ur).
+Works seamlessly in both CLI (--set, --cycle, --current, --panel) and GUI/TUI menus.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+I18N_DIR = Path(os.environ.get("MAHI_I18N_DIR", "/opt/mahi-i18n"))
+USER_CONFIG_DIR = Path.home() / ".config" / "mahi"
+LANG_STATE_FILE = USER_CONFIG_DIR / "lang"
+ASSISTANT_CONFIG_FILE = Path.home() / ".config" / "mahi-assistant" / "config.json"
+VALID_LANGS = ("en", "ur", "roman-ur")
+
+
+def load_catalog(lang_code: str, i18n_dir: Path | None = None) -> dict:
+    base = i18n_dir or I18N_DIR
+    if lang_code not in VALID_LANGS:
+        lang_code = "en"
+    path = base / f"{lang_code}.json"
+    if not path.exists():
+        # Fallback relative to source tree during local testing outside chroot
+        alt = Path(__file__).resolve().parents[3] / "opt" / "mahi-i18n" / f"{lang_code}.json"
+        if alt.exists():
+            path = alt
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def get_current_lang() -> str:
+    if LANG_STATE_FILE.exists():
+        val = LANG_STATE_FILE.read_text(encoding="utf-8").strip()
+        if val in VALID_LANGS:
+            return val
+    return "en"
+
+
+def update_assistant_language(lang_code: str) -> None:
+    try:
+        ASSISTANT_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        cfg = {}
+        if ASSISTANT_CONFIG_FILE.exists():
+            cfg = json.loads(ASSISTANT_CONFIG_FILE.read_text(encoding="utf-8"))
+        cfg["language"] = lang_code
+        ASSISTANT_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def update_user_desktop_entries(catalog: dict) -> None:
+    """Create/update localized user overrides in ~/.local/share/applications for instant XFCE menu translation."""
+    apps_dir = Path.home() / ".local" / "share" / "applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    menu = catalog.get("menu", {})
+
+    entries = {
+        "mahi-assistant.desktop": (
+            menu.get("assistant_title", "ماہی Assistant"),
+            menu.get("assistant_desc", "Autonomous Tri-Lingual AI Agent"),
+            "/usr/local/bin/mahi-assistant-gui",
+            "mahi-logo",
+            "Utility;System;",
+        ),
+        "mahi-lang.desktop": (
+            menu.get("lang_title", "Language Switcher"),
+            menu.get("lang_desc", "Switch between English, اردو, and Roman Urdu"),
+            "/usr/local/bin/mahi-lang --gui",
+            "preferences-desktop-locale",
+            "Settings;System;",
+        ),
+        "mahi-recon.desktop": (
+            menu.get("recon_title", "Recon Console (Nmap + Masscan)"),
+            menu.get("recon_desc", "Interactive network reconnaissance terminal"),
+            "qterminal -e zsh -ic 'echo \"ماہی Recon Console — nmap / masscan / tshark ready\"; exec zsh'",
+            "utilities-terminal",
+            "Network;Security;",
+        ),
+        "burpsuite-pro.desktop": (
+            menu.get("burp_title", "Burp Suite Professional"),
+            menu.get("burp_desc", "Web application security scanner and intercepting proxy"),
+            "/usr/local/bin/burpsuite-pro",
+            "security-high",
+            "Network;Security;Development;",
+        ),
+        "mahi-perf.desktop": (
+            menu.get("perf_title", "Performance Governor"),
+            menu.get("perf_desc", "Switch CPU governor and power profile"),
+            "/usr/local/bin/perf-mode --menu",
+            "utilities-system-monitor",
+            "System;Settings;",
+        ),
+    }
+
+    for filename, (name, comment, exec_cmd, icon, categories) in entries.items():
+        content = (
+            "[Desktop Entry]\n"
+            "Version=1.0\n"
+            "Type=Application\n"
+            f"Name={name}\n"
+            f"Comment={comment}\n"
+            f"Exec={exec_cmd}\n"
+            f"Icon={icon}\n"
+            f"Categories={categories}\n"
+            "Terminal=false\n"
+        )
+        (apps_dir / filename).write_text(content, encoding="utf-8")
+
+
+def apply_language(lang_code: str, quiet: bool = False) -> dict:
+    if lang_code not in VALID_LANGS:
+        raise ValueError(f"Unsupported language '{lang_code}'. Choose from: {', '.join(VALID_LANGS)}")
+
+    catalog = load_catalog(lang_code)
+    USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    LANG_STATE_FILE.write_text(f"{lang_code}\n", encoding="utf-8")
+
+    # Export shell environment file sourced by ~/.zshrc and ~/.xinitrc
+    env_file = USER_CONFIG_DIR / "lang.env"
+    gtk_dir = "rtl" if catalog.get("direction") == "rtl" else "ltr"
+    locale_val = catalog.get("locale", "en_US.UTF-8")
+    env_file.write_text(
+        f'export MAHI_LANG="{lang_code}"\n'
+        f'export LANG="{locale_val}"\n'
+        f'export LC_MESSAGES="{locale_val}"\n'
+        f'export GTK_TEXT_DIRECTION="{gtk_dir}"\n',
+        encoding="utf-8",
+    )
+
+    # Update system locale if running with sudo/root privileges
+    if os.geteuid() == 0 and shutil.which("update-locale"):
+        subprocess.run(["update-locale", f"LANG={locale_val}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Switch active IBus engine if running in X11
+    ibus_engine = catalog.get("ibus_engine", "xkb:us::eng")
+    if os.environ.get("DISPLAY") and shutil.which("ibus"):
+        subprocess.run(["ibus", "engine", ibus_engine], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Sync desktop entries and AI assistant language
+    update_user_desktop_entries(catalog)
+    update_assistant_language(lang_code)
+
+    # Notify desktop if X11 is active
+    notif = catalog.get("notifications", {})
+    title = notif.get("lang_switched_title", "ماہی")
+    body = notif.get("lang_switched_body", f"Switched to {lang_code}")
+    if os.environ.get("DISPLAY") and shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-i", "mahi-logo", title, body], check=False)
+
+    if not quiet:
+        print(f"\033[1;36m[{title}]\033[0m {body}")
+        print(f"  Code      : {lang_code} ({catalog.get('native_name')})")
+        print(f"  Locale    : {locale_val} | Direction: {gtk_dir.upper()}")
+        print(f"  IBus      : {ibus_engine} (switch keyboard anytime with Alt+Shift)")
+    return catalog
+
+
+def run_gui_selector() -> None:
+    current = get_current_lang()
+    try:
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.title("ماہی — Language / زبان")
+        root.configure(bg="#030e14")
+        root.geometry("420x290")
+        root.resizable(False, False)
+
+        tk.Label(
+            root,
+            text="ماہی  |  Select Language / زبان منتخب کریں",
+            bg="#030e14",
+            fg="#5be2ff",
+            font=("Noto Sans", 12, "bold"),
+            pady=14,
+        ).pack(fill="x")
+
+        selected = tk.StringVar(value=current)
+        options = [
+            ("en", "English (US)  —  LTR"),
+            ("ur", "اردو (پاکستان)  —  RTL Nastaliq"),
+            ("roman-ur", "Roman Urdu  —  Live Transliteration (Alt+Shift)"),
+        ]
+
+        frame = tk.Frame(root, bg="#061923", padx=16, pady=12)
+        frame.pack(fill="both", expand=True, padx=18, pady=4)
+
+        for code, label in options:
+            tk.Radiobutton(
+                frame,
+                text=label,
+                variable=selected,
+                value=code,
+                bg="#061923",
+                fg="#d9f7ff",
+                selectcolor="#0b2e3d",
+                activebackground="#0b2e3d",
+                activeforeground="#5be2ff",
+                font=("Noto Sans", 11),
+                anchor="w",
+                pady=6,
+            ).pack(fill="x")
+
+        def on_apply() -> None:
+            apply_language(selected.get(), quiet=True)
+            root.destroy()
+
+        btn_row = tk.Frame(root, bg="#030e14", pady=12)
+        btn_row.pack(fill="x")
+        tk.Button(
+            btn_row,
+            text="Apply / لاگو کریں",
+            command=on_apply,
+            bg="#5be2ff",
+            fg="#030e14",
+            activebackground="#8aebff",
+            font=("Noto Sans", 10, "bold"),
+            relief="flat",
+            padx=18,
+            pady=6,
+            cursor="hand2",
+        ).pack(side="right", padx=18)
+        tk.Button(
+            btn_row,
+            text="Cancel",
+            command=root.destroy,
+            bg="#0b2a38",
+            fg="#a7e7f5",
+            font=("Noto Sans", 10),
+            relief="flat",
+            padx=14,
+            pady=6,
+            cursor="hand2",
+        ).pack(side="right")
+
+        root.mainloop()
+    except Exception:
+        run_tui_selector()
+
+
+def run_tui_selector() -> None:
+    current = get_current_lang()
+    print("\033[1;36m━━━ ماہی Tri-Lingual Switcher ━━━\033[0m")
+    print(f"  Current language: {current}")
+    print("  1) English       (en)")
+    print("  2) اردو          (ur — RTL)")
+    print("  3) Roman Urdu    (roman-ur)")
+    choice = input("Select [1-3]: ").strip()
+    mapping = {"1": "en", "2": "ur", "3": "roman-ur"}
+    if choice in mapping:
+        apply_language(mapping[choice])
+    else:
+        print("No change made.")
+
+
+def print_panel_badge() -> None:
+    """Output XFCE genmon markup showing active language badge (EN | اردو | ROM)."""
+    lang = get_current_lang()
+    cat = load_catalog(lang)
+    badge = cat.get("panel_badge", "EN")
+    print(f"<txt><span foreground='#5be2ff' weight='bold'> {badge} </span></txt>")
+    print("<txtclick>/usr/local/bin/mahi-lang --cycle</txtclick>")
+    print(f"<tool>ماہی Language: {cat.get('native_name')} (Click to cycle EN | اردو | ROM; Alt+Shift for keyboard)</tool>")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="mahi-lang",
+        description="ماہی Tri-Lingual System Switcher (English, اردو, Roman Urdu)",
+    )
+    parser.add_argument("--set", dest="set_lang", choices=VALID_LANGS, help="Set active OS language")
+    parser.add_argument("--cycle", action="store_true", help="Cycle EN -> اردو -> Roman Urdu")
+    parser.add_argument("--current", action="store_true", help="Print active language code")
+    parser.add_argument("--list", action="store_true", help="List supported languages")
+    parser.add_argument("--gui", action="store_true", help="Open GUI selector (falls back to TUI)")
+    parser.add_argument("--panel", action="store_true", help="Output XFCE genmon XML badge")
+    args = parser.parse_args()
+
+    if args.panel:
+        print_panel_badge()
+        return
+    if args.current:
+        print(get_current_lang())
+        return
+    if args.list:
+        for code in VALID_LANGS:
+            cat = load_catalog(code)
+            marker = "*" if code == get_current_lang() else " "
+            print(f" {marker} {code:10s} | {cat['native_name']:12s} | {cat['locale']} ({cat['direction'].upper()})")
+        return
+    if args.cycle:
+        cur = get_current_lang()
+        nxt = VALID_LANGS[(VALID_LANGS.index(cur) + 1) % len(VALID_LANGS)]
+        apply_language(nxt)
+        return
+    if args.set_lang:
+        apply_language(args.set_lang)
+        return
+    if args.gui or os.environ.get("DISPLAY"):
+        run_gui_selector()
+    else:
+        run_tui_selector()
+
+
+if __name__ == "__main__":
+    main()

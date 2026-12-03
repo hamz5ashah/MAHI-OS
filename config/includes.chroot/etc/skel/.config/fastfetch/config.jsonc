@@ -1,0 +1,42 @@
+{
+  "logo": {
+    "type": "auto",
+    "source": "/usr/share/pixmaps/mahi/mahi-logo.png",
+    "width": 26,
+    "height": 13,
+    "padding": {
+      "top": 1,
+      "left": 2,
+      "right": 3
+    }
+  },
+  "display": {
+    "separator": "  ➜  ",
+    "color": {
+      "keys": "cyan",
+      "title": "bright_cyan"
+    }
+  },
+  "modules": [
+    "title",
+    "separator",
+    {
+      "type": "custom",
+      "key": "OS",
+      "format": "ماہی (Debian x86_64 Dual GUI+CLI)"
+    },
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    "de",
+    "terminal",
+    "cpu",
+    "gpu",
+    "memory",
+    "localip",
+    "locale",
+    "break",
+    "colors"
+  ]
+}

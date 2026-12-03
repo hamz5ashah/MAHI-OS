@@ -1,0 +1,10 @@
+[1;36m───────────────────────────────────────────────────────────────────────────────[0m
+[1;36m  ماہی  |  High-Performance Dual GUI + Pure CLI Security & AI Workstation[0m
+[1;36m───────────────────────────────────────────────────────────────────────────────[0m
+  Mode Switch : mahi-mode [cli|gui|default|status]  |  startx (from CLI)
+  Language    : mahi-lang --set [en|ur|roman-ur]    |  Alt+Shift (Keyboard)
+  Performance : perf-mode [performance|balanced|powersave|status]
+  Remote CLI  : mahi-ssh [on|off|status]            |  Ctrl+Alt+F1..F7 (TTYs)
+  Security    : ws-cap (Wireshark/tshark)           |  burp-cli / burpsuite-pro
+  AI Agent    : mahi-agent (CLI/Pipe)               |  mahi-assistant-gui (Super+Space)
+[1;36m───────────────────────────────────────────────────────────────────────────────[0m

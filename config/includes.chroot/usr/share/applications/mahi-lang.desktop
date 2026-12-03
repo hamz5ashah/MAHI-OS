@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Language Switcher (EN | اردو | ROM)
+Comment=Switch ماہی between English, اردو (RTL), and Roman Urdu
+Exec=/usr/local/bin/mahi-lang --gui
+Icon=preferences-desktop-locale
+Terminal=false
+Categories=Settings;System;
+StartupNotify=true

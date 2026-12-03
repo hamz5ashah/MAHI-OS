@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""
+ماہی — Burp Suite Professional Dual GUI + Native CLI Companion (/usr/local/bin/burp-cli)
+Works in both Graphical Desktop terminals and Pure CLI / Headless mode.
+
+Subcommands:
+  burp-cli gui [--project <name.burp>] [--ram 4G]
+  burp-cli headless --project <name.burp> [--ram 4G] [--api-port 1337]
+  burp-cli scan <target_url> [--api-url http://127.0.0.1:1337] [--api-key <key>] [--poll 3]
+  burp-cli issues <task_id> [--export report.json] [--api-url http://127.0.0.1:1337]
+  burp-cli proxy [--port 8080] [--upstream 127.0.0.1:8081] [--save flows.mitm]
+  burp-cli install-jar <path/to/burpsuite_pro.jar>
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BURP_JAR = Path(os.environ.get("BURP_PRO_JAR", "/opt/burpsuite-pro/burpsuite_pro.jar"))
+DEFAULT_API_URL = os.environ.get("BURP_API_URL", "http://127.0.0.1:1337")
+DEFAULT_API_KEY = os.environ.get("BURP_API_KEY", "")
+USER_CFG = Path.home() / ".BurpSuite" / "UserConfigPro.json"
+
+CYAN = "\033[1;36m"
+RED = "\033[1;31m"
+YELLOW = "\033[1;33m"
+GREEN = "\033[1;32m"
+BLUE = "\033[1;34m"
+DIM = "\033[2m"
+RESET = "\033[0m"
+
+
+def build_scan_payload(target_url: str, scan_config: str | None = None) -> dict:
+    payload: dict = {"urls": [target_url]}
+    if scan_config:
+        payload["scan_configurations"] = [{"name": scan_config, "type": "NamedConfiguration"}]
+    return payload
+
+
+def api_endpoint(api_url: str, path: str, api_key: str = "") -> str:
+    base = api_url.rstrip("/")
+    clean_path = path.lstrip("/")
+    if api_key:
+        return f"{base}/{api_key}/{clean_path}"
+    return f"{base}/{clean_path}"
+
+
+def api_request(method: str, url: str, body: dict | None = None, timeout: int = 20) -> tuple[int, dict, dict]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw) if raw.strip() else {}
+            return resp.status, dict(resp.headers), parsed
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Burp REST API HTTP {exc.code}: {raw}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(
+            f"Cannot reach Burp Pro REST API at {url} ({exc.reason}). "
+            "Start Burp via 'burp-cli gui' or 'burp-cli headless --project audit.burp'."
+        ) from exc
+
+
+def cmd_gui(args: argparse.Namespace) -> int:
+    if not os.environ.get("DISPLAY"):
+        print(f"{RED}[ERROR]{RESET} No X11 DISPLAY found. Use 'burp-cli headless --project <file.burp>' in Pure CLI mode.")
+        return 1
+    cmd = ["/usr/local/bin/burpsuite-pro", "--ram", args.ram]
+    if args.project:
+        cmd.append(f"--project-file={args.project}")
+    print(f"{CYAN}[burp-cli]{RESET} Launching Burp Suite Professional GUI (RAM={args.ram})...")
+    return subprocess.call(cmd)
+
+
+def cmd_headless(args: argparse.Namespace) -> int:
+    if not BURP_JAR.exists():
+        print(f"{RED}[ERROR]{RESET} {BURP_JAR} not found. Install via: sudo burp-cli install-jar <path>")
+        return 1
+    cmd = [
+        "java",
+        f"-Xmx{args.ram}",
+        "-Djava.awt.headless=true",
+        "-XX:+UseG1GC",
+        "-jar",
+        str(BURP_JAR),
+        "--unpause-spider-and-scanner",
+        f"--project-file={args.project}",
+    ]
+    if USER_CFG.exists():
+        cmd.append(f"--user-config-file={USER_CFG}")
+    print(f"{CYAN}[burp-cli]{RESET} Starting Headless Burp Pro (no X11) | Project={args.project} | API=127.0.0.1:{args.api_port}")
+    return subprocess.call(cmd)
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    url = api_endpoint(args.api_url, "v0.1/scan", args.api_key)
+    payload = build_scan_payload(args.target_url, args.config)
+    print(f"{CYAN}[burp-cli]{RESET} Submitting active scan for {args.target_url} -> {url}")
+    status, headers, _ = api_request("POST", url, payload)
+    location = headers.get("Location") or headers.get("location") or ""
+    task_id = location.rstrip("/").split("/")[-1] if location else "1"
+    print(f"{GREEN}[OK]{RESET} Scan started (HTTP {status}) | Task ID: {CYAN}{task_id}{RESET}")
+
+    if args.no_wait:
+        return 0
+
+    poll_url = api_endpoint(args.api_url, f"v0.1/scan/{task_id}", args.api_key)
+    print(f"{DIM}Streaming live scan telemetry every {args.poll}s (Ctrl+C to detach)...{RESET}")
+    try:
+        while True:
+            _, _, data = api_request("GET", poll_url)
+            scan_status = data.get("scan_status", "unknown")
+            metrics = data.get("scan_metrics", {})
+            issues = data.get("issue_events", [])
+            crawl_req = metrics.get("crawl_requests_made", 0)
+            audit_req = metrics.get("audit_requests_made", 0)
+            pct = metrics.get("total_elapsed_time", 0)
+            print(
+                f"  [{time.strftime('%H:%M:%S')}] Status: {CYAN}{scan_status:12s}{RESET} | "
+                f"Crawl: {crawl_req:5d} | Audit: {audit_req:5d} | Issues: {YELLOW}{len(issues):3d}{RESET} | Elapsed: {pct}s"
+            )
+            if scan_status in ("succeeded", "failed", "paused"):
+                break
+            time.sleep(args.poll)
+    except KeyboardInterrupt:
+        print(f"\n{YELLOW}[burp-cli]{RESET} Detached. Inspect issues anytime with: burp-cli issues {task_id}")
+    return 0
+
+
+def format_severity(sev: str) -> str:
+    s = (sev or "info").lower()
+    if s == "high":
+        return f"{RED}HIGH  {RESET}"
+    if s == "medium":
+        return f"{YELLOW}MEDIUM{RESET}"
+    if s == "low":
+        return f"{BLUE}LOW   {RESET}"
+    return f"{CYAN}INFO  {RESET}"
+
+
+def cmd_issues(args: argparse.Namespace) -> int:
+    url = api_endpoint(args.api_url, f"v0.1/scan/{args.task_id}", args.api_key)
+    _, _, data = api_request("GET", url)
+    events = data.get("issue_events", [])
+    issues = [e.get("issue", e) for e in events]
+
+    print(f"\n{CYAN}━━━ Burp Suite Pro Findings — Task #{args.task_id} ({len(issues)} issues) ━━━{RESET}")
+    if not issues:
+        print(f"  {GREEN}No issues reported yet for task {args.task_id}.{RESET}")
+    else:
+        print(f"  {'SEV':<8} {'CONFIDENCE':<12} {'ISSUE NAME':<38} {'PATH'}")
+        print(f"  {'─'*8} {'─'*12} {'─'*38} {'─'*36}")
+        for item in issues:
+            sev = format_severity(item.get("severity", "info"))
+            conf = str(item.get("confidence", "certain"))[:12]
+            name = str(item.get("name", "Unnamed"))[:38]
+            path = f"{item.get('origin', '')}{item.get('path', '')}"
+            print(f"  {sev}   {conf:<12} {name:<38} {path}")
+
+    if args.export:
+        out_path = Path(args.export)
+        out_path.write_text(json.dumps({"task_id": args.task_id, "issues": issues}, indent=2), encoding="utf-8")
+        print(f"\n{GREEN}[OK]{RESET} Exported JSON report to: {out_path}")
+    return 0
+
+
+MITM_ADDON_CODE = r'''
+import time
+from mitmproxy import http
+
+CYAN = "\033[1;36m"
+GREEN = "\033[1;32m"
+YELLOW = "\033[1;33m"
+RED = "\033[1;31m"
+DIM = "\033[2m"
+RESET = "\033[0m"
+
+class MahiProxyLogger:
+    def response(self, flow: http.HTTPFlow) -> None:
+        code = flow.response.status_code if flow.response else 0
+        color = GREEN if 200 <= code < 300 else (YELLOW if 300 <= code < 400 else RED)
+        ctype = (flow.response.headers.get("content-type", "-") if flow.response else "-").split(";")[0]
+        size = len(flow.response.raw_content or b"") if flow.response else 0
+        ts = time.strftime("%H:%M:%S")
+        print(
+            f"{DIM}[{ts}]{RESET} {CYAN}{flow.request.method:<6}{RESET} "
+            f"{color}{code:<3}{RESET} {size:>7}B {DIM}{ctype:<24}{RESET} {flow.request.pretty_url}",
+            flush=True,
+        )
+
+addons = [MahiProxyLogger()]
+'''
+
+
+def cmd_proxy(args: argparse.Namespace) -> int:
+    if not shutil.which("mitmdump"):
+        print(f"{RED}[ERROR]{RESET} mitmdump not installed (package: mitmproxy).")
+        return 1
+
+    with tempfile.NamedTemporaryFile("w", suffix="_mahi_proxy.py", delete=False) as tf:
+        tf.write(MITM_ADDON_CODE)
+        addon_path = tf.name
+
+    cmd = ["mitmdump", "-q", "--listen-host", args.host, "--listen-port", str(args.port), "-s", addon_path]
+    if args.upstream:
+        upstream_url = args.upstream if "://" in args.upstream else f"http://{args.upstream}"
+        cmd.extend(["--mode", f"upstream:{upstream_url}", "--ssl-insecure"])
+    if args.save:
+        cmd.extend(["-w", args.save])
+
+    print(f"{CYAN}━━━ ماہی CLI HTTP/HTTPS Proxy Logger (mitmdump) ━━━{RESET}")
+    print(f"  Listening : http://{args.host}:{args.port}")
+    if args.upstream:
+        print(f"  Upstream  : {args.upstream} (chaining into Burp Suite Pro)")
+    print(f"  Press Ctrl+C to stop.\n")
+
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        try:
+            os.unlink(addon_path)
+        except OSError:
+            pass
+
+
+def cmd_install_jar(args: argparse.Namespace) -> int:
+    src = Path(args.jar_path).expanduser().resolve()
+    if not src.exists():
+        print(f"{RED}[ERROR]{RESET} File not found: {src}")
+        return 1
+    BURP_JAR.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, BURP_JAR)
+    os.chmod(BURP_JAR, 0o644)
+    print(f"{GREEN}[OK]{RESET} Installed Burp Suite Pro JAR to {BURP_JAR}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="burp-cli",
+        description="ماہی Burp Suite Professional Dual GUI + CLI Companion",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_gui = sub.add_parser("gui", help="Launch Burp Suite Pro GUI")
+    p_gui.add_argument("--project", help="Path to .burp project file")
+    p_gui.add_argument("--ram", default="4G", help="JVM max heap size (default: 4G)")
+    p_gui.set_defaults(func=cmd_gui)
+
+    p_hl = sub.add_parser("headless", help="Run Burp Suite Pro headless (Pure CLI compatible)")
+    p_hl.add_argument("--project", required=True, help="Path to .burp project file")
+    p_hl.add_argument("--ram", default="4G", help="JVM max heap size")
+    p_hl.add_argument("--api-port", type=int, default=1337, help="REST API port (default: 1337)")
+    p_hl.set_defaults(func=cmd_headless)
+
+    p_scan = sub.add_parser("scan", help="Trigger an active scan via Burp Pro REST API")
+    p_scan.add_argument("target_url", help="Target URL (e.g. https://target.local)")
+    p_scan.add_argument("--api-url", default=DEFAULT_API_URL)
+    p_scan.add_argument("--api-key", default=DEFAULT_API_KEY)
+    p_scan.add_argument("--config", help="Optional named Burp scan configuration")
+    p_scan.add_argument("--poll", type=int, default=3, help="Polling interval seconds")
+    p_scan.add_argument("--no-wait", action="store_true", help="Submit scan and exit immediately")
+    p_scan.set_defaults(func=cmd_scan)
+
+    p_iss = sub.add_parser("issues", help="Fetch and display colorized vulnerability table")
+    p_iss.add_argument("task_id", help="Burp scan task ID")
+    p_iss.add_argument("--api-url", default=DEFAULT_API_URL)
+    p_iss.add_argument("--api-key", default=DEFAULT_API_KEY)
+    p_iss.add_argument("--export", help="Export issues to JSON file")
+    p_iss.set_defaults(func=cmd_issues)
+
+    p_prx = sub.add_parser("proxy", help="Live CLI HTTP/HTTPS logger with optional Burp upstream chaining")
+    p_prx.add_argument("--host", default="127.0.0.1")
+    p_prx.add_argument("--port", type=int, default=8080)
+    p_prx.add_argument("--upstream", help="Upstream proxy (e.g. 127.0.0.1:8081 for Burp Pro)")
+    p_prx.add_argument("--save", help="Save mitmproxy flow file")
+    p_prx.set_defaults(func=cmd_proxy)
+
+    p_inst = sub.add_parser("install-jar", help="Install local burpsuite_pro.jar into /opt/burpsuite-pro/")
+    p_inst.add_argument("jar_path", help="Path to local burpsuite_pro.jar")
+    p_inst.set_defaults(func=cmd_install_jar)
+
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except RuntimeError as exc:
+        print(f"{RED}[ERROR]{RESET} {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

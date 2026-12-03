@@ -1,0 +1,2 @@
+# ماہی EarlyOOM Configuration — Prevents freezes during heavy AI/pentest loads
+EARLYOOM_ARGS="-m 5 -s 10 -r 60 --avoid '(^|/)(systemd|sshd|zsh|tmux|lightdm|xfwm4|xfce4-session|Xorg)$' --prefer '(^|/)(firefox-esr|java|python3)$'"

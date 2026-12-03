@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی — Unified Wireshark (GUI) + tshark (CLI) Packet Capture Wrapper
+# Saves captures to /home/mahi/captures/ with non-root dumpcap permissions.
+# ==============================================================================
+set -Eeuo pipefail
+
+CAPTURE_DIR="${MAHI_CAPTURE_DIR:-${HOME}/captures}"
+mkdir -p "${CAPTURE_DIR}"
+
+CYAN='\033[1;36m'
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RED='\033[1;31m'
+RESET='\033[0m'
+
+usage() {
+    cat <<'EOF'
+ماہی Unified Wireshark/tshark Packet Wrapper (ws-cap)
+
+Usage:
+  ws-cap interfaces
+      List capture-capable network interfaces.
+
+  ws-cap live [-i <iface>] [-f <filter>] [--gui]
+      Stream live packets in CLI via tshark (or open directly in Wireshark GUI with --gui).
+      Example: ws-cap live -i eth0 -f "http or dns"
+
+  ws-cap save [-i <iface>] [-f <filter>] [-o <filename.pcapng>] [-d <seconds>] [--gui]
+      Capture packets to ~/captures/<filename.pcapng> and optionally open in Wireshark GUI.
+
+  ws-cap analyze <file.pcapng> [--top-talkers | --http | --dns | --summary]
+      Run fast CLI protocol & traffic analysis via tshark (works in Pure CLI mode).
+
+  ws-cap open <file.pcapng>
+      Launch Wireshark GUI directly on a capture file.
+EOF
+}
+
+CMD="${1:-help}"
+shift || true
+
+case "${CMD}" in
+    interfaces|list)
+        echo -e "${CYAN}━━━ Capture Interfaces ━━━${RESET}"
+        tshark -D
+        ;;
+
+    live)
+        IFACE="any"
+        FILTER=""
+        LAUNCH_GUI=0
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -i|--interface) IFACE="$2"; shift 2 ;;
+                -f|--filter) FILTER="$2"; shift 2 ;;
+                --gui) LAUNCH_GUI=1; shift ;;
+                *) echo -e "${RED}Unknown flag: $1${RESET}"; exit 1 ;;
+            esac
+        done
+
+        if [[ "${LAUNCH_GUI}" -eq 1 ]]; then
+            if [[ -z "${DISPLAY:-}" ]]; then
+                echo -e "${RED}[ERROR] --gui requires an X11 desktop (run 'mahi-mode gui' or drop --gui for Pure CLI).${RESET}"
+                exit 1
+            fi
+            ARGS=(-i "${IFACE}" -k)
+            [[ -n "${FILTER}" ]] && ARGS+=(-Y "${FILTER}")
+            echo -e "${CYAN}[ws-cap] Launching Wireshark GUI on '${IFACE}'...${RESET}"
+            nohup wireshark "${ARGS[@]}" >/dev/null 2>&1 &
+        else
+            echo -e "${CYAN}[ws-cap] Live tshark capture on '${IFACE}' (Ctrl+C to stop)...${RESET}"
+            if [[ -n "${FILTER}" ]]; then
+                exec tshark -i "${IFACE}" -Y "${FILTER}" -l
+            else
+                exec tshark -i "${IFACE}" -l
+            fi
+        fi
+        ;;
+
+    save)
+        IFACE="any"
+        FILTER=""
+        OUT_NAME="mahi-cap-$(date +%Y%m%d-%H%M%S).pcapng"
+        DURATION=""
+        LAUNCH_GUI=0
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -i|--interface) IFACE="$2"; shift 2 ;;
+                -f|--filter) FILTER="$2"; shift 2 ;;
+                -o|--out) OUT_NAME="$2"; shift 2 ;;
+                -d|--duration) DURATION="$2"; shift 2 ;;
+                --gui) LAUNCH_GUI=1; shift ;;
+                *) echo -e "${RED}Unknown flag: $1${RESET}"; exit 1 ;;
+            esac
+        done
+
+        if [[ "${OUT_NAME}" != /* ]]; then
+            OUT_PATH="${CAPTURE_DIR}/${OUT_NAME}"
+        else
+            OUT_PATH="${OUT_NAME}"
+        fi
+
+        ARGS=(-i "${IFACE}" -w "${OUT_PATH}")
+        [[ -n "${FILTER}" ]] && ARGS+=(-f "${FILTER}")
+        [[ -n "${DURATION}" ]] && ARGS+=(-a "duration:${DURATION}")
+
+        echo -e "${CYAN}[ws-cap] Capturing from '${IFACE}' -> ${OUT_PATH}${RESET}"
+        tshark "${ARGS[@]}" || true
+        echo -e "${GREEN}[ws-cap] Saved capture: ${OUT_PATH} ($(du -h "${OUT_PATH}" 2>/dev/null | awk '{print $1}'))${RESET}"
+
+        if [[ "${LAUNCH_GUI}" -eq 1 && -n "${DISPLAY:-}" ]]; then
+            nohup wireshark "${OUT_PATH}" >/dev/null 2>&1 &
+        fi
+        ;;
+
+    analyze)
+        PCAP="${1:-}"
+        shift || true
+        if [[ -z "${PCAP}" || ! -f "${PCAP}" ]]; then
+            echo -e "${RED}[ERROR] Provide a valid .pcap/.pcapng file.${RESET}"
+            exit 1
+        fi
+        MODE="${1:---summary}"
+        echo -e "${CYAN}━━━ ws-cap Analysis: ${PCAP} (${MODE}) ━━━${RESET}"
+        case "${MODE}" in
+            --top-talkers)
+                tshark -r "${PCAP}" -q -z conv,ip
+                ;;
+            --http)
+                tshark -r "${PCAP}" -Y "http.request or http.response" \
+                    -T fields -e frame.number -e ip.src -e ip.dst -e http.request.method -e http.host -e http.request.uri -e http.response.code
+                ;;
+            --dns)
+                tshark -r "${PCAP}" -Y "dns.qry.name" \
+                    -T fields -e frame.number -e ip.src -e dns.qry.name -e dns.a
+                ;;
+            --summary|*)
+                tshark -r "${PCAP}" -q -z io,phs
+                ;;
+        esac
+        ;;
+
+    open)
+        PCAP="${1:-}"
+        if [[ -z "${PCAP}" || ! -f "${PCAP}" ]]; then
+            echo -e "${RED}[ERROR] Provide a valid .pcap/.pcapng file.${RESET}"
+            exit 1
+        fi
+        if [[ -z "${DISPLAY:-}" ]]; then
+            echo -e "${RED}[ERROR] No X11 DISPLAY detected. Use 'ws-cap analyze ${PCAP}' in Pure CLI mode.${RESET}"
+            exit 1
+        fi
+        nohup wireshark "${PCAP}" >/dev/null 2>&1 &
+        ;;
+
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo -e "${RED}[ERROR] Unknown command: ${CMD}${RESET}"
+        usage
+        exit 1
+        ;;
+esac

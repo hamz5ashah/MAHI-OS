@@ -1,0 +1,84 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "DisplayBookmarksToolbar": "always",
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "Homepage": {
+      "URL": "about:blank",
+      "Locked": false
+    },
+    "Proxy": {
+      "Mode": "none",
+      "Locked": false,
+      "HTTPProxy": "127.0.0.1:8080",
+      "UseHTTPProxyForAllProtocols": true,
+      "SSLProxy": "127.0.0.1:8080",
+      "Passthrough": "localhost, 127.0.0.1, ::1"
+    },
+    "Preferences": {
+      "network.proxy.http": {
+        "Value": "127.0.0.1",
+        "Status": "default"
+      },
+      "network.proxy.http_port": {
+        "Value": 8080,
+        "Status": "default"
+      },
+      "network.proxy.ssl": {
+        "Value": "127.0.0.1",
+        "Status": "default"
+      },
+      "network.proxy.ssl_port": {
+        "Value": 8080,
+        "Status": "default"
+      },
+      "network.proxy.allow_hijacking_localhost": {
+        "Value": true,
+        "Status": "default"
+      },
+      "font.name.sans-serif.ar": {
+        "Value": "Noto Nastaliq Urdu",
+        "Status": "default"
+      },
+      "font.name.serif.ar": {
+        "Value": "Amiri",
+        "Status": "default"
+      },
+      "font.name.monospace.x-western": {
+        "Value": "Fira Code",
+        "Status": "default"
+      },
+      "intl.accept_languages": {
+        "Value": "en-US, en, ur-PK, ur",
+        "Status": "default"
+      }
+    },
+    "ManagedBookmarks": [
+      {
+        "toplevel_name": "ماہی Security"
+      },
+      {
+        "name": "Burp CA Cert (http://burpsuite)",
+        "url": "http://burpsuite/"
+      },
+      {
+        "name": "Burp Pro REST API (127.0.0.1:1337)",
+        "url": "http://127.0.0.1:1337/v0.1/"
+      },
+      {
+        "name": "Local Ollama API (127.0.0.1:11434)",
+        "url": "http://127.0.0.1:11434/api/tags"
+      }
+    ],
+    "ExtensionSettings": {
+      "foxyproxy@eric.h.jung": {
+        "installation_mode": "normal_installed",
+        "install_url": "https://addons.mozilla.org/firefox/downloads/latest/foxyproxy-standard/latest.xpi"
+      }
+    }
+  }
+}

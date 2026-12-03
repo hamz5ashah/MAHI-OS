@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=ماہی IBus & Urdu Keyboard Engine
+Comment=Starts IBus daemon with English, Urdu Phonetic, and Roman Urdu -> اردو transliteration (Alt+Shift)
+Exec=bash -c "setxkbmap -layout 'us,pk' -variant ',urd-phonetic' -option 'grp:alt_shift_toggle'; ibus-daemon -drx"
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true

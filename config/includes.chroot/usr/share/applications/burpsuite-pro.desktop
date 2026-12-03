@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Burp Suite Professional
+Comment=Web application security scanner and intercepting proxy (127.0.0.1:8080 / REST API :1337)
+Exec=/usr/local/bin/burpsuite-pro
+Icon=security-high
+Terminal=false
+Categories=Network;Security;Development;
+StartupNotify=true

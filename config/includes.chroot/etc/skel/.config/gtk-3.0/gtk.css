@@ -1,0 +1,72 @@
+/* ============================================================================
+ * ماہی — Ethereal Abyssal Teal (#030e14) & Luminous Ice-Cyan (#5be2ff) GTK3 CSS
+ * Styles XFCE4 Panel, Whisker Menu, Notifications, and Desktop Widgets
+ * ============================================================================ */
+
+@define-color mahi_bg #030e14;
+@define-color mahi_surface #071c26;
+@define-color mahi_hover #0d3242;
+@define-color mahi_cyan #5be2ff;
+@define-color mahi_text #dff9ff;
+@define-color mahi_muted #87c4d4;
+
+.xfce4-panel {
+    background-color: rgba(3, 14, 20, 0.94);
+    border-bottom: 1px solid rgba(91, 226, 255, 0.35);
+    color: @mahi_text;
+    font-family: "Noto Sans", "Noto Nastaliq Urdu", sans-serif;
+}
+
+.xfce4-panel button {
+    background: transparent;
+    color: @mahi_text;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 2px 6px;
+    transition: all 140ms ease;
+}
+
+.xfce4-panel button:hover {
+    background-color: rgba(91, 226, 255, 0.14);
+    border-color: rgba(91, 226, 255, 0.45);
+    color: @mahi_cyan;
+}
+
+.xfce4-panel button:checked,
+.xfce4-panel button:active {
+    background-color: rgba(91, 226, 255, 0.22);
+    border-color: @mahi_cyan;
+    color: @mahi_cyan;
+}
+
+#whiskermenu-button {
+    color: @mahi_cyan;
+    font-weight: 700;
+    padding: 2px 10px;
+}
+
+#whiskermenu-window {
+    background-color: rgba(3, 14, 20, 0.97);
+    color: @mahi_text;
+    border: 1px solid @mahi_cyan;
+    border-radius: 8px;
+}
+
+#whiskermenu-window entry {
+    background-color: @mahi_surface;
+    color: @mahi_text;
+    border: 1px solid rgba(91, 226, 255, 0.45);
+    border-radius: 6px;
+}
+
+#whiskermenu-window treeview:selected {
+    background-color: rgba(91, 226, 255, 0.24);
+    color: @mahi_cyan;
+}
+
+#XfceNotifyWindow {
+    background-color: rgba(3, 14, 20, 0.96);
+    border: 1px solid @mahi_cyan;
+    border-radius: 8px;
+    color: @mahi_text;
+}

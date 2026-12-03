@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی — Live Dual GUI <-> Pure CLI Mode Switcher (/usr/local/bin/mahi-mode)
+# Usage:
+#   mahi-mode cli                 # Stop LightDM/XFCE, switch to multi-user.target
+#   mahi-mode gui                 # Start LightDM/XFCE (graphical.target)
+#   mahi-mode default [gui|cli]   # Persist default systemd boot target
+#   mahi-mode status              # Inspect current & default mode + free RAM
+# ==============================================================================
+set -Eeuo pipefail
+
+CYAN='\033[1;36m'
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RED='\033[1;31m'
+RESET='\033[0m'
+
+require_root() {
+    if [[ "${EUID}" -ne 0 ]]; then
+        exec sudo -- "$0" "$@"
+    fi
+}
+
+usage() {
+    cat <<'EOF'
+ماہی Dual-Mode Switcher (GUI <-> Pure CLI)
+
+Usage:
+  mahi-mode cli                 Gracefully stop LightDM/XFCE and enter Pure CLI (multi-user.target)
+  mahi-mode gui                 Start LightDM/XFCE4 Desktop immediately (graphical.target)
+  mahi-mode default gui         Set GUI Desktop as the default systemd boot target
+  mahi-mode default cli         Set Pure CLI as the default systemd boot target
+  mahi-mode status              Show active mode, default boot target, TTY hints, and RAM
+
+Tips:
+  • Switch virtual TTYs anytime: Ctrl+Alt+F1..F6 (CLI consoles) | Ctrl+Alt+F7 (XFCE GUI)
+  • From Pure CLI you can also run 'startx' to launch the themed XFCE4 desktop directly.
+EOF
+}
+
+show_status() {
+    local default_target active_gui dm_state
+    default_target="$(systemctl get-default 2>/dev/null || echo 'unknown')"
+    if systemctl is-active --quiet graphical.target 2>/dev/null; then
+        active_gui="GUI (graphical.target)"
+    else
+        active_gui="Pure CLI (multi-user.target)"
+    fi
+    dm_state="$(systemctl is-active lightdm.service 2>/dev/null || echo 'inactive')"
+
+    echo -e "${CYAN}━━━ ماہی System Mode Status ━━━${RESET}"
+    echo -e "  Active Mode    : ${GREEN}${active_gui}${RESET}"
+    echo -e "  Display Mgr    : ${dm_state}"
+    echo -e "  Default Target : ${default_target}"
+    echo -e "  Memory Free    : $(free -h | awk '/^Mem:/ {print $7 " available / " $2 " total"}')"
+    echo -e "  TTY Switching  : Ctrl+Alt+F1..F6 (CLI) | Ctrl+Alt+F7 (GUI)"
+}
+
+switch_to_cli() {
+    require_root cli
+    echo -e "${CYAN}[ماہی] Gracefully stopping LightDM/XFCE and switching to Pure CLI (multi-user.target)...${RESET}"
+    systemctl stop lightdm.service 2>/dev/null || true
+    systemctl isolate multi-user.target
+    # Drop page caches optionally to maximize free RAM for heavy pentesting / Ollama
+    sync
+    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+    echo -e "${GREEN}[ماہی] Pure CLI mode active. Run 'mahi-mode gui' or 'startx' to return to XFCE4.${RESET}"
+}
+
+switch_to_gui() {
+    require_root gui
+    echo -e "${CYAN}[ماہی] Starting Graphical Desktop (graphical.target / LightDM / XFCE4)...${RESET}"
+    systemctl isolate graphical.target
+    systemctl start lightdm.service 2>/dev/null || true
+    echo -e "${GREEN}[ماہی] GUI Desktop active.${RESET}"
+}
+
+set_default_target() {
+    local mode="${1:-}"
+    case "${mode}" in
+        gui)
+            require_root default gui
+            systemctl set-default graphical.target
+            echo -e "${GREEN}[ماہی] Default boot target set to GUI Desktop (graphical.target).${RESET}"
+            ;;
+        cli)
+            require_root default cli
+            systemctl set-default multi-user.target
+            echo -e "${GREEN}[ماہی] Default boot target set to Pure CLI (multi-user.target).${RESET}"
+            ;;
+        *)
+            echo -e "${RED}[ERROR] Specify 'gui' or 'cli': mahi-mode default [gui|cli]${RESET}"
+            exit 1
+            ;;
+    esac
+}
+
+CMD="${1:-status}"
+case "${CMD}" in
+    cli) switch_to_cli ;;
+    gui) switch_to_gui ;;
+    default) set_default_target "${2:-}" ;;
+    status) show_status ;;
+    -h|--help|help) usage ;;
+    *)
+        echo -e "${RED}[ERROR] Unknown command: ${CMD}${RESET}"
+        usage
+        exit 1
+        ;;
+esac

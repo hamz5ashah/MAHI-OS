@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی Chroot Hook 0050 — Register Plymouth 8-Second Video Theme in Initramfs
+# ==============================================================================
+set -Eeuo pipefail
+
+echo "[Hook 0050] Activating Plymouth theme 'mahi-boot'..."
+
+THEME_DIR="/usr/share/plymouth/themes/mahi-boot"
+if [[ ! -f "${THEME_DIR}/mahi-boot.plymouth" ]]; then
+    echo "[Hook 0050] ERROR: ${THEME_DIR}/mahi-boot.plymouth not found!"
+    exit 1
+fi
+
+FRAME_COUNT="$(find "${THEME_DIR}/frames" -maxdepth 1 -name 'frame_*.png' 2>/dev/null | wc -l | tr -d ' ')"
+echo "[Hook 0050] Verified ${FRAME_COUNT} compiled animation frames in ${THEME_DIR}/frames."
+
+# Ensure framebuffer KMS modules are present in initramfs for crisp early boot animation
+mkdir -p /etc/initramfs-tools
+for mod in drm drm_kms_helper virtio_gpu i915 amdgpu nouveau; do
+    grep -qxF "${mod}" /etc/initramfs-tools/modules 2>/dev/null || echo "${mod}" >> /etc/initramfs-tools/modules
+done
+
+# Set default Plymouth theme and rebuild initramfs
+plymouth-set-default-theme -R mahi-boot
+
+echo "[Hook 0050] Plymouth theme 'mahi-boot' active and embedded in initramfs."

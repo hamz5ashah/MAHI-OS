@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی Chroot Hook 0100 — Non-Root Packet Capture for Wireshark & tshark
+# ==============================================================================
+set -Eeuo pipefail
+
+echo "[Hook 0100] Configuring non-root packet capture permissions for Wireshark/tshark..."
+
+# Pre-seed debconf so wireshark-common configures dumpcap cleanly without prompting
+echo "wireshark-common wireshark-common/install-setuid boolean true" | debconf-set-selections
+DEBIAN_FRONTEND=noninteractive dpkg-reconfigure wireshark-common || true
+
+getent group wireshark >/dev/null 2>&1 || groupadd --system wireshark
+if id -u mahi >/dev/null 2>&1; then
+    usermod -aG wireshark mahi
+fi
+
+if [[ -x /usr/bin/dumpcap ]]; then
+    chgrp wireshark /usr/bin/dumpcap
+    chmod 0750 /usr/bin/dumpcap
+    setcap 'cap_net_raw,cap_net_admin=eip' /usr/bin/dumpcap || chmod u+s /usr/bin/dumpcap
+fi
+
+mkdir -p /home/mahi/captures
+chown -R mahi:mahi /home/mahi/captures 2>/dev/null || true
+
+echo "[Hook 0100] Non-root packet capture ready for user 'mahi'."

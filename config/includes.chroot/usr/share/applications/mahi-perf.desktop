@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Performance Governor
+Comment=Switch CPU governor and power profile (performance / balanced / powersave)
+Exec=/usr/local/bin/perf-mode --menu
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true

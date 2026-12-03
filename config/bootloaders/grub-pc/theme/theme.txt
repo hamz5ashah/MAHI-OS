@@ -1,0 +1,59 @@
+# ماہی GRUB2 Visual Theme (#030e14 abyssal teal & #5be2ff luminous ice-cyan)
+title-text: "ماہی"
+title-color: "#5be2ff"
+title-font: "DejaVu Sans Bold 22"
+
+desktop-color: "#030e14"
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+
+terminal-left: "8%"
+terminal-top: "12%"
+terminal-width: "84%"
+terminal-height: "76%"
+terminal-border: "1"
+
++ image {
+    left = 50%-64
+    top = 10%
+    width = 128
+    height = 128
+    file = "mahi-logo.png"
+}
+
++ boot_menu {
+    left = 20%
+    top = 34%
+    width = 60%
+    height = 44%
+    item_font = "DejaVu Sans 16"
+    item_color = "#a7e7f5"
+    selected_item_font = "DejaVu Sans Bold 16"
+    selected_item_color = "#5be2ff"
+    item_height = 42
+    item_padding = 12
+    item_spacing = 10
+    scrollbar = false
+}
+
++ label {
+    left = 0
+    top = 86%
+    width = 100%
+    align = "center"
+    text = "↑↓ Select Boot Mode   |   Enter: Boot   |   E: Edit Parameters   |   C: GRUB Console"
+    color = "#5be2ff"
+    font = "DejaVu Sans 12"
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 25%
+    top = 92%
+    width = 50%
+    height = 8
+    fg_color = "#5be2ff"
+    bg_color = "#08222e"
+    border_color = "#165066"
+    show_text = false
+}

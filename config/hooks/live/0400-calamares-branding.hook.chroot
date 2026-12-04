@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی Chroot Hook 0400 — Calamares Installer Branding & Desktop Launcher
+# ==============================================================================
+set -Eeuo pipefail
+
+echo "[Hook 0400] Branding the Calamares installer for ماہی..."
+
+MAHI_LOGO="/usr/share/pixmaps/mahi/mahi-logo.png"
+
+# 1. Patch every installed Calamares branding component. The directory name
+#    under /etc/calamares/branding varies by calamares-settings-debian
+#    version (e.g. "debian"), so we discover it instead of guessing, and we
+#    brand every component found so this works regardless of which one
+#    /etc/calamares/settings.conf actually selects. Only keys that already
+#    exist in the shipped branding.desc are patched — nothing is inserted,
+#    and the file's existing indentation style is preserved.
+if [[ -d /etc/calamares/branding ]]; then
+    found_any=0
+    for dir in /etc/calamares/branding/*/; do
+        [[ -d "${dir}" ]] || continue
+        desc="${dir}branding.desc"
+        [[ -f "${desc}" ]] || continue
+        found_any=1
+        echo "[Hook 0400] Branding component: ${dir}"
+
+        if [[ -f "${MAHI_LOGO}" ]]; then
+            cp -f "${MAHI_LOGO}" "${dir}mahi-logo.png"
+        fi
+
+        python3 - "${desc}" <<'PYEOF' || echo "[Hook 0400]   warning: failed to patch ${desc}, leaving as-is"
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+
+replacements = {
+    "productName": "ماہی",
+    "shortProductName": "ماہی",
+    "version": "1.0",
+    "shortVersion": "1.0",
+    "versionedName": "ماہی 1.0 (Abyssal Cyan)",
+    "shortVersionedName": "ماہی 1.0",
+    "productLogo": "mahi-logo.png",
+    "productIcon": "mahi-logo.png",
+}
+
+def patch(key, value, body):
+    pattern = re.compile(r"^(\s*)" + re.escape(key) + r":.*$", re.MULTILINE)
+
+    def repl(m):
+        return "{}{}: \"{}\"".format(m.group(1), key, value)
+
+    new_body, count = pattern.subn(repl, body, count=1)
+    if count:
+        print("[Hook 0400]   patched " + key)
+    return new_body
+
+for key, value in replacements.items():
+    text = patch(key, value, text)
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+PYEOF
+    done
+    if [[ "${found_any}" -eq 0 ]]; then
+        echo "[Hook 0400] No branding.desc found under /etc/calamares/branding — skipping (installer still works, just unbranded)."
+    fi
+else
+    echo "[Hook 0400] /etc/calamares/branding not present — calamares-settings-debian may not be installed; skipping."
+fi
+
+# 2. Make the app-menu entry and the live-desktop shortcut trusted/executable.
+#    XFCE refuses to launch a Desktop-placed .desktop file until it is marked
+#    executable, regardless of archive/permission preservation elsewhere.
+for f in /usr/share/applications/calamares-install-debian.desktop \
+         /home/mahi/Desktop/calamares-install-debian.desktop; do
+    if [[ -f "${f}" ]]; then
+        chmod 0755 "${f}"
+    fi
+done
+if [[ -f /home/mahi/Desktop/calamares-install-debian.desktop ]]; then
+    chown mahi:mahi /home/mahi/Desktop/calamares-install-debian.desktop || true
+fi
+
+echo "[Hook 0400] Calamares installer branding complete."

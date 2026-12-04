@@ -174,3 +174,6 @@ scrot
 tesseract-ocr
 tesseract-ocr-eng
 tesseract-ocr-urd
+
+# --- Calamares Disk Installer (live + installer combo) ---
+calamares-settings-debian

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Install ماہی
+GenericName=System Installer
+Comment=Install ماہی permanently to this computer's disk (Calamares)
+TryExec=calamares
+Exec=pkexec /usr/bin/calamares
+Icon=/usr/share/pixmaps/mahi/mahi-logo.png
+Terminal=false
+StartupNotify=false
+Categories=System;
+Keywords=calamares;install;installer;mahi;debian;

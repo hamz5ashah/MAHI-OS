@@ -4,7 +4,7 @@ A production-ready x86_64 Linux OS build project compiled with Debian `live-buil
 
 ---
 
-## 1. Prerequisites (Ubuntu / Debian / WSL2)
+## 1. Prerequisites (Debian 12/13 or a Debian-based WSL2 — NOT Ubuntu)
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
@@ -14,6 +14,8 @@ sudo apt-get update && sudo apt-get install -y \
   qemu-system-x86 qemu-utils ovmf
 ```
 
+> **Build host must be Debian, not Ubuntu.** `build.sh` calls `lb config` with `--bootloaders` (plural), `--image-name`, and `--updates`. Ubuntu 22.04 (jammy)'s `live-build` package is a much older `3.0~a57` build that only has the singular `--bootloader` (and doesn't list `grub-efi` as one of its values), and has neither `--image-name` nor `--updates` at all — `lb config` will reject these flags outright on that host. Use Debian 12 (bookworm) or 13 (trixie) instead, on bare metal, in a VM, or as a WSL2 distro (the default WSL2 "Ubuntu" distro does **not** qualify — install a Debian WSL2 image instead).
+>
 > **WSL2 Note:** Always clone/copy this project inside the native Linux filesystem (e.g. `~/mahi-os`, NOT `/mnt/c/...`) so Linux permissions, symlinks, and chroot devices work reliably during `lb build`.
 
 ---

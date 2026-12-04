@@ -114,13 +114,33 @@ preflight_checks() {
 
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_err "Missing required host build packages for commands: ${missing[*]}"
-        echo "Install them on Ubuntu/Debian/WSL2 with:"
+        echo "Install them on Debian 12/13 (or a Debian WSL2 distro) with:"
         echo "  sudo apt-get update && sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin mtools dosfstools ffmpeg pngquant python3 python3-pil"
         exit 1
     fi
 
     if ! command -v pngquant >/dev/null 2>&1; then
         log_warn "pngquant not found — Plymouth frames will remain uncompressed PNGs (install pngquant to reduce initramfs size)."
+    fi
+
+    # Sanity-check that this host's live-build actually understands the lb
+    # config flags configure_live_build() relies on (--bootloaders plural,
+    # --image-name, --updates). Ubuntu's live-build package (e.g. 22.04
+    # "jammy", shipped as 3.0~a57-...) predates all three, so lb config would
+    # otherwise fail deep inside the build with a far less obvious error.
+    # Advisory only: if this probe is inconclusive for any reason we warn and
+    # continue rather than block a host where the real call would succeed.
+    local lb_help
+    lb_help="$(lb config --help 2>&1 || true)"
+    local lb_missing=()
+    for flag in "--bootloaders" "--image-name" "--updates"; do
+        if ! grep -q -- "${flag}" <<<"${lb_help}"; then
+            lb_missing+=("${flag}")
+        fi
+    done
+    if [[ ${#lb_missing[@]} -gt 0 ]]; then
+        log_warn "This host's 'lb config' doesn't appear to support: ${lb_missing[*]}"
+        log_warn "That usually means an Ubuntu-packaged live-build (too old for this project) rather than Debian's. See README-MAHI-OS.md prerequisites — use Debian 12/13 (bare metal, VM, or a Debian WSL2 distro, not Ubuntu WSL2)."
     fi
 
     # Check free disk space (require at least 18 GB)

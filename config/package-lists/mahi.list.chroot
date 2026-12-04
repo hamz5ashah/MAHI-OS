@@ -28,7 +28,8 @@ amd64-microcode
 zram-tools
 earlyoom
 cpufrequtils
-fastfetch
+# fastfetch is not packaged in Debian 12 (bookworm); neofetch is in bookworm/main
+neofetch
 pciutils
 usbutils
 lshw
@@ -102,7 +103,8 @@ curl
 wget
 httpie
 jq
-openjdk-21-jre
+# openjdk-21-jre is not in Debian 12 (bookworm); openjdk-17-jre is bookworm's default LTS JRE
+openjdk-17-jre
 
 # --- Wireless, Password & Binary Exploitation ---
 aircrack-ng
@@ -112,7 +114,7 @@ john
 hydra
 medusa
 binwalk
-radare2
+# Note: radare2 is not packaged in Debian 12 (bookworm); gdb, binwalk, strace, ltrace, lsof are included
 strace
 ltrace
 lsof
@@ -158,7 +160,8 @@ m17n-db
 im-config
 fonts-noto-core
 fonts-noto-ui-core
-fonts-noto-nastaliq-urdu
+# Note: fonts-noto-nastaliq-urdu is not a separate package in bookworm;
+# fonts-noto-core (above) ships NotoNastaliqUrdu-Regular.ttf and NotoNastaliqUrdu-Bold.ttf
 fonts-hosny-amiri
 fonts-firacode
 fonts-dejavu-core

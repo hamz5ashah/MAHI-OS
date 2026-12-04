@@ -17,7 +17,7 @@
   },
   "menu": {
     "assistant_title": "ماہی اسسٹنٹ",
-    "assistant_desc": "خودکار سہ لسانی اے آئی ایجنٹ (Gemini, Claude, DeepSeek, Ollama)",
+    "assistant_desc": "خودکار سہ لسانی اے آئی ایجنٹ (Gemini, Claude, DeepSeek, Phantom)",
     "lang_title": "زبان تبدیل کریں",
     "lang_desc": "انگریزی، اردو اور رومن اردو کے درمیان انتخاب کریں",
     "recon_title": "ریکون کنسول (Nmap + Masscan)",
@@ -25,7 +25,9 @@
     "burp_title": "برپ سوٹ پروفیشنل",
     "burp_desc": "ویب ایپلیکیشن سیکیورٹی اسکینر اور پراکسی",
     "perf_title": "پرفارمنس گورنر",
-    "perf_desc": "سی پی یو پاور اور رفتار کی پروفائل تبدیل کریں"
+    "perf_desc": "سی پی یو پاور اور رفتار کی پروفائل تبدیل کریں",
+    "installer_title": "ماہی انسٹال کریں",
+    "installer_desc": "ماہی کو مستقل طور پر کمپیوٹر کی ڈسک پر انسٹال کریں (Calamares)"
   },
   "cli": {
     "help_header": "ماہی سہ لسانی سسٹم رہنمائی (اردو)",
@@ -40,6 +42,10 @@
     "gui_model": "ماڈل",
     "gui_language": "زبان",
     "gui_mode": "موڈ",
-    "gui_keys": "اے پی آئی کیز"
+    "gui_keys": "اے پی آئی کیز",
+    "gui_keys_title": "ماہی اسسٹنٹ — اے پی آئی کیز اور لوکل فینٹم",
+    "gui_save": "سیٹنگز محفوظ کریں",
+    "gui_cancel": "منسوخ کریں",
+    "gui_apply": "لاگو کریں"
   }
 }

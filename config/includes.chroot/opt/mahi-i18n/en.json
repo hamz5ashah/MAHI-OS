@@ -17,7 +17,7 @@
   },
   "menu": {
     "assistant_title": "ماہی Assistant",
-    "assistant_desc": "Autonomous Tri-Lingual AI Agent (Gemini, Claude, DeepSeek, Ollama)",
+    "assistant_desc": "Autonomous Tri-Lingual AI Agent (Gemini, Claude, DeepSeek, Phantom)",
     "lang_title": "Language Switcher",
     "lang_desc": "Switch between English, اردو, and Roman Urdu",
     "recon_title": "Recon Console (Nmap + Masscan)",
@@ -25,7 +25,9 @@
     "burp_title": "Burp Suite Professional",
     "burp_desc": "Web application security scanner and intercepting proxy",
     "perf_title": "Performance Governor",
-    "perf_desc": "Switch CPU governor and power profile"
+    "perf_desc": "Switch CPU governor and power profile",
+    "installer_title": "Install ماہی",
+    "installer_desc": "Install ماہی permanently to this computer's disk (Calamares)"
   },
   "cli": {
     "help_header": "ماہی Tri-Lingual System Help (English)",
@@ -40,6 +42,10 @@
     "gui_model": "Model",
     "gui_language": "Language",
     "gui_mode": "Mode",
-    "gui_keys": "API Keys"
+    "gui_keys": "API Keys",
+    "gui_keys_title": "ماہی Assistant — API Keys & Local Phantom",
+    "gui_save": "Save Configuration",
+    "gui_cancel": "Cancel",
+    "gui_apply": "Apply"
   }
 }

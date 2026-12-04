@@ -4,20 +4,20 @@
   "native_name": "Roman Urdu",
   "locale": "en_US.UTF-8",
   "direction": "ltr",
-  "ibus_engine": "m17n:ur:itrans",
+  "ibus_engine": "m17n:ur:phonetic",
   "panel_badge": "ROM",
   "os_name": "ماہی",
   "tagline": "Dual GUI + Pure CLI High-Performance Security aur AI Workstation",
   "notifications": {
     "lang_switched_title": "ماہی Zaban Tabdeel Ho Gayi",
-    "lang_switched_body": "System ab Roman Urdu par set hai. Roman se اردو typing ke liye Alt+Shift dabayein.",
+    "lang_switched_body": "System ab Roman Urdu par set hai. Urdu Phonetic (m17n) aur English/Roman toggle ke liye Alt+Shift dabayein.",
     "mode_cli": "ماہی ko Pure CLI / Headless mode mein switch kiya ja raha hai...",
     "mode_gui": "ماہی Graphical Desktop (XFCE4) start ho raha hai...",
     "kill_switch": "Emergency Kill-Switch chal gaya! Autonomous control foran rok diya gaya hai."
   },
   "menu": {
     "assistant_title": "ماہی Assistant",
-    "assistant_desc": "Khudkar Tri-Lingual AI Agent (Gemini, Claude, DeepSeek, Ollama)",
+    "assistant_desc": "Khudkar Tri-Lingual AI Agent (Gemini, Claude, DeepSeek, Phantom)",
     "lang_title": "Zaban Tabdeel Karein",
     "lang_desc": "English, اردو aur Roman Urdu ke darmiyan switch karein",
     "recon_title": "Recon Console (Nmap + Masscan)",
@@ -25,7 +25,9 @@
     "burp_title": "Burp Suite Professional",
     "burp_desc": "Web application security scanner aur intercepting proxy",
     "perf_title": "Performance Governor",
-    "perf_desc": "CPU speed aur power profile tabdeel karein"
+    "perf_desc": "CPU speed aur power profile tabdeel karein",
+    "installer_title": "ماہی Install Karein",
+    "installer_desc": "ماہی ko computer ki disk par mustaqil install karein (Calamares)"
   },
   "cli": {
     "help_header": "ماہی Tri-Lingual System Madad (Roman Urdu)",
@@ -40,6 +42,10 @@
     "gui_model": "Model",
     "gui_language": "Zaban",
     "gui_mode": "Mode",
-    "gui_keys": "API Keys"
+    "gui_keys": "API Keys",
+    "gui_keys_title": "ماہی Assistant — API Keys aur Local Phantom",
+    "gui_save": "Settings Save Karein",
+    "gui_cancel": "Cancel",
+    "gui_apply": "Laagu Karein"
   }
 }

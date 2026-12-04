@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent import MahiAgent
 from config import PROVIDER_MODELS, load_config, resolve_model, save_config
 from human_control import clear_kill_switch, trigger_kill_switch
+from i18n import load_ui_catalog
 from providers import list_ollama_models
 
 BG_ABYSS = "#030e14"
@@ -32,6 +33,7 @@ class MahiAssistantGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.cfg = load_config()
+        self.catalog = load_ui_catalog(self.cfg.get("language", "auto"))
         self.agent = MahiAgent(
             cfg=self.cfg,
             confirm_callback=self._confirm_destructive_gui,
@@ -39,8 +41,8 @@ class MahiAssistantGUI:
         )
         self.worker: threading.Thread | None = None
 
-        self.root.title("ماہی Assistant")
-        self.root.geometry("820x620")
+        self.root.title(self.catalog.get("menu", {}).get("assistant_title", "ماہی Assistant"))
+        self.root.geometry("840x620")
         self.root.configure(bg=BG_ABYSS)
         self.root.attributes("-topmost", False)
 
@@ -50,8 +52,13 @@ class MahiAssistantGUI:
 
         self._style_ttk()
         self._build_ui()
+        self._apply_ui_strings()
         self._sync_models()
-        self._append_chat("ماہی Assistant", "Welcome! Ask in English, اردو, or Roman Urdu. Switch providers live above.")
+        welcome = self.catalog.get("cli", {}).get(
+            "assistant_welcome",
+            "Welcome! Ask in English, اردو, or Roman Urdu. Switch providers live above.",
+        )
+        self._append_chat(self.catalog.get("menu", {}).get("assistant_title", "ماہی Assistant"), welcome)
 
     def _style_ttk(self) -> None:
         style = ttk.Style(self.root)
@@ -70,15 +77,16 @@ class MahiAssistantGUI:
         header = tk.Frame(self.root, bg=BG_SURFACE, padx=14, pady=10)
         header.pack(fill="x")
 
-        tk.Label(
+        self.title_lbl = tk.Label(
             header,
             text="ماہی Assistant",
             bg=BG_SURFACE,
             fg=ACCENT_CYAN,
             font=("Noto Sans", 14, "bold"),
-        ).pack(side="left")
+        )
+        self.title_lbl.pack(side="left")
 
-        tk.Button(
+        self.kill_btn = tk.Button(
             header,
             text="KILL (Ctrl+Alt+K)",
             command=self._on_kill_switch,
@@ -89,9 +97,10 @@ class MahiAssistantGUI:
             padx=10,
             pady=4,
             cursor="hand2",
-        ).pack(side="right", padx=(8, 0))
+        )
+        self.kill_btn.pack(side="right", padx=(8, 0))
 
-        tk.Button(
+        self.keys_btn = tk.Button(
             header,
             text="API Keys",
             command=self._open_keys_dialog,
@@ -102,7 +111,8 @@ class MahiAssistantGUI:
             padx=10,
             pady=4,
             cursor="hand2",
-        ).pack(side="right")
+        )
+        self.keys_btn.pack(side="right")
 
         # Controls bar: Provider | Model | Language | Mode
         ctrl = tk.Frame(self.root, bg=BG_ABYSS, padx=14, pady=8)
@@ -113,18 +123,19 @@ class MahiAssistantGUI:
         self.lang_var = tk.StringVar(value=self.cfg.get("language", "auto"))
         self.mode_var = tk.StringVar(value="chat")
 
-        def add_picker(label_text: str, var: tk.StringVar, values: list[str], width: int = 14) -> ttk.Combobox:
+        def add_picker(label_text: str, var: tk.StringVar, values: list[str], width: int = 14) -> tuple[tk.Label, ttk.Combobox]:
             box = tk.Frame(ctrl, bg=BG_ABYSS)
             box.pack(side="left", padx=(0, 12))
-            tk.Label(box, text=label_text, bg=BG_ABYSS, fg=TEXT_MUTED, font=("Noto Sans", 8)).pack(anchor="w")
+            lbl = tk.Label(box, text=label_text, bg=BG_ABYSS, fg=TEXT_MUTED, font=("Noto Sans", 8))
+            lbl.pack(anchor="w")
             cb = ttk.Combobox(box, textvariable=var, values=values, width=width, state="readonly", style="Mahi.TCombobox")
             cb.pack()
-            return cb
+            return lbl, cb
 
-        cb_prov = add_picker("Provider", self.provider_var, list(PROVIDER_MODELS.keys()), width=11)
-        self.cb_model = add_picker("Model", self.model_var, PROVIDER_MODELS[self.provider_var.get()], width=19)
-        cb_lang = add_picker("Language", self.lang_var, ["auto", "en", "ur", "roman-ur"], width=10)
-        add_picker("Mode", self.mode_var, ["chat", "shell", "gui"], width=9)
+        self.lbl_prov, cb_prov = add_picker("Provider", self.provider_var, list(PROVIDER_MODELS.keys()), width=11)
+        self.lbl_model, self.cb_model = add_picker("Model", self.model_var, PROVIDER_MODELS[self.provider_var.get()], width=21)
+        self.lbl_lang, cb_lang = add_picker("Language", self.lang_var, ["auto", "en", "ur", "roman-ur"], width=10)
+        self.lbl_mode, _ = add_picker("Mode", self.mode_var, ["chat", "shell", "gui"], width=9)
 
         cb_prov.bind("<<ComboboxSelected>>", self._on_provider_changed)
         self.cb_model.bind("<<ComboboxSelected>>", self._on_model_changed)
@@ -179,6 +190,21 @@ class MahiAssistantGUI:
         )
         self.send_btn.pack(side="right")
 
+    def _apply_ui_strings(self) -> None:
+        self.catalog = load_ui_catalog(self.lang_var.get())
+        cli_s = self.catalog.get("cli", {})
+        menu_s = self.catalog.get("menu", {})
+        title = menu_s.get("assistant_title", "ماہی Assistant")
+        self.root.title(title)
+        self.title_lbl.configure(text=title)
+        self.kill_btn.configure(text=cli_s.get("gui_stop", "KILL (Ctrl+Alt+K)"))
+        self.keys_btn.configure(text=cli_s.get("gui_keys", "API Keys"))
+        self.lbl_prov.configure(text=cli_s.get("gui_provider", "Provider"))
+        self.lbl_model.configure(text=cli_s.get("gui_model", "Model"))
+        self.lbl_lang.configure(text=cli_s.get("gui_language", "Language"))
+        self.lbl_mode.configure(text=cli_s.get("gui_mode", "Mode"))
+        self.send_btn.configure(text=cli_s.get("gui_send", "Send"))
+
     def _sync_models(self) -> None:
         prov = self.provider_var.get()
         models = list(PROVIDER_MODELS.get(prov, []))
@@ -204,11 +230,13 @@ class MahiAssistantGUI:
     def _on_lang_changed(self, _event=None) -> None:
         self.cfg["language"] = self.lang_var.get()
         save_config(self.cfg)
+        self._apply_ui_strings()
 
     def _open_keys_dialog(self) -> None:
+        cli_s = self.catalog.get("cli", {})
         win = tk.Toplevel(self.root)
-        win.title("ماہی Assistant — API Keys & Ollama")
-        win.geometry("460x280")
+        win.title(cli_s.get("gui_keys_title", "ماہی Assistant — API Keys & Local Phantom"))
+        win.geometry("460x290")
         win.configure(bg=BG_ABYSS)
 
         entries: dict[str, tk.Entry] = {}
@@ -216,7 +244,7 @@ class MahiAssistantGUI:
             ("Gemini API Key (GEMINI_API_KEY)", "gemini", self.cfg["api_keys"].get("gemini", ""), True),
             ("Anthropic Key (ANTHROPIC_API_KEY)", "claude", self.cfg["api_keys"].get("claude", ""), True),
             ("DeepSeek Key (DEEPSEEK_API_KEY)", "deepseek", self.cfg["api_keys"].get("deepseek", ""), True),
-            ("Ollama URL", "ollama_url", self.cfg.get("ollama_url", "http://127.0.0.1:11434"), False),
+            ("Local Phantom / Ollama URL", "ollama_url", self.cfg.get("ollama_url", "http://127.0.0.1:11434"), False),
         ]
 
         for label, key, val, secret in fields:
@@ -237,7 +265,7 @@ class MahiAssistantGUI:
 
         tk.Button(
             win,
-            text="Save Configuration",
+            text=cli_s.get("gui_save", "Save Configuration"),
             command=save_and_close,
             bg=ACCENT_CYAN,
             fg=BG_ABYSS,
@@ -250,11 +278,12 @@ class MahiAssistantGUI:
     def _confirm_destructive_gui(self, command: str) -> bool:
         result = {"ok": False}
         done = threading.Event()
+        prompt_text = self.catalog.get("cli", {}).get("confirm_destructive", "Allow execution?")
 
         def ask() -> None:
             result["ok"] = messagebox.askyesno(
                 "ماہی Safety Gate",
-                f"Destructive command detected:\n\n{command}\n\nAllow execution?",
+                f"{prompt_text}\n\n{command}",
                 parent=self.root,
             )
             done.set()
@@ -282,7 +311,11 @@ class MahiAssistantGUI:
     def _on_kill_switch(self) -> None:
         trigger_kill_switch()
         self.agent.stop()
-        self._append_chat("SYSTEM", "Emergency Kill-Switch activated! Autonomous execution halted.", tag="error")
+        msg = self.catalog.get("notifications", {}).get(
+            "kill_switch",
+            "Emergency Kill-Switch activated! Autonomous execution halted.",
+        )
+        self._append_chat("SYSTEM", msg, tag="error")
 
     def _on_send(self) -> None:
         prompt = self.entry.get().strip()
@@ -291,12 +324,13 @@ class MahiAssistantGUI:
         self.entry.delete(0, "end")
         clear_kill_switch()
         self._append_chat("You", prompt)
-        self.send_btn.configure(state="disabled", text="Working...")
+        self.send_btn.configure(state="disabled", text="...")
 
         mode = self.mode_var.get()
         prov = self.provider_var.get()
         model = self.model_var.get()
         lang = self.lang_var.get()
+        send_label = self.catalog.get("cli", {}).get("gui_send", "Send")
 
         def run_task() -> None:
             try:
@@ -314,7 +348,7 @@ class MahiAssistantGUI:
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self._append_chat("Error", str(e), tag="error"))
             finally:
-                self.root.after(0, lambda: self.send_btn.configure(state="normal", text="Send"))
+                self.root.after(0, lambda: self.send_btn.configure(state="normal", text=send_label))
 
         self.worker = threading.Thread(target=run_task, daemon=True)
         self.worker.start()

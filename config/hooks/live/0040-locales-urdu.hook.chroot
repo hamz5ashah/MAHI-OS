@@ -35,9 +35,13 @@ EOF
 chmod 0644 /etc/profile.d/mahi-i18n.sh
 
 # 4. Pre-seed dconf defaults for IBus engines:
-#    (1) English US / Roman Urdu: xkb:us::eng
-#    (2) Urdu Phonetic:           xkb:pk:urd-phonetic:urd
-#    (3) Roman Urdu -> اردو:      m17n:ur:itrans & m17n:ur:phonetic
+#    (1) English US / Roman Urdu (Latin): xkb:us::eng
+#    (2) Urdu Phonetic (XKB):             xkb:pk:urd-phonetic:urd
+#    (3) Urdu Phonetic (IBus m17n):       m17n:ur:phonetic
+#    Note: Verified against Debian 12 (bookworm) m17n-db filelist — bookworm
+#    ships /usr/share/m17n/ur-phonetic.mim only (there is no ur-itrans.mim).
+#    IBus engine switching uses Alt+Shift exclusively; Super+Space is reserved
+#    for mahi-assistant-gui in xfce4-keyboard-shortcuts.xml.
 mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
 cat > /etc/dconf/profile/user <<'EOF'
 user-db:user
@@ -46,12 +50,12 @@ EOF
 
 cat > /etc/dconf/db/local.d/00-mahi-ibus <<'EOF'
 [desktop/ibus/general]
-preload-engines=['xkb:us::eng', 'xkb:pk:urd-phonetic:urd', 'm17n:ur:itrans', 'm17n:ur:phonetic']
+preload-engines=['xkb:us::eng', 'xkb:pk:urd-phonetic:urd', 'm17n:ur:phonetic']
 use-system-keyboard-layout=false
 use-global-engine=true
 
 [desktop/ibus/general/hotkey]
-triggers=['<Alt>Shift_L', '<Alt>Shift_R', '<Super>space']
+triggers=['<Alt>Shift_L', '<Alt>Shift_R']
 next-engine=['<Alt>Shift_L', '<Alt>Shift_R']
 EOF
 

@@ -94,12 +94,19 @@ sudo dd if=mahi.iso of=/dev/sdX bs=4M status=progress oflag=sync
 
 - **Mode Switcher:** `mahi-mode cli` | `mahi-mode gui` | `mahi-mode default [gui|cli]` | `startx`
 - **Virtual TTYs & Remote SSH:** `Ctrl+Alt+F1..F6` (CLI), `Ctrl+Alt+F7` (GUI), `mahi-ssh on|off`
-- **Tri-Lingual System:** `mahi-lang --set [en|ur|roman-ur]` | `mahi-lang --gui` | `Alt+Shift` keyboard switch
+- **Tri-Lingual System:** `mahi-lang --set [en|ur|roman-ur]` | `mahi-lang --gui` | `Alt+Shift` keyboard switch (`xkb:us::eng`, `xkb:pk:urd-phonetic:urd`, and bookworm `m17n:ur:phonetic`).
+  - *Scope:* Switching immediately updates Mahi app & Calamares installer launchers, XFCE panel badge, keyboard/IBus engine, and `mahi-assistant` GUI/CLI/AI language. Upstream GTK/XFCE applications pick up `LANG`/`LC_MESSAGES`/`GTK_TEXT_DIRECTION` on new windows or re-login (Roman Urdu uses `en_US.UTF-8` for upstream POSIX tools since no `roman-ur` glibc locale exists).
 - **Performance Tuning:** `perf-mode [performance|balanced|powersave|status|--menu]`
 - **Packet Capture:** `ws-cap live -i eth0 -f "http or dns"` | `ws-cap save --gui` | `ws-cap analyze file.pcapng --http`
 - **Burp Suite Pro:** `burpsuite-pro` | `burp-cli headless --project audit.burp` | `burp-cli scan https://target` | `burp-cli issues 1 --export report.json` | `burp-cli proxy --port 8080 --upstream 127.0.0.1:8081`
-- **Autonomous AI Agent:** `mahi-assistant-gui` (`Super+Space`), `mahi-agent` (REPL), or pipe CLI output:
+- **Autonomous AI Agent:** `mahi-assistant-gui` (`Super+Space`, dedicated shortcut — no conflict with `Alt+Shift` keyboard toggle), `mahi-agent` (REPL), or pipe CLI output:
   ```bash
+  # Providers: gemini (gemini-4-neon), claude (claude-sonnet-4-6), deepseek (deepseek-flash / deepseek-v4-pro), phantom/ollama (qwen2.5vl / qwen2.5-coder)
   nmap -sV 10.10.10.1 | mahi-agent --provider deepseek "roman urdu mein explain karo"
+  mahi-agent --auto "check open listening ports and summarize risks"
   ```
+  - **Trust Boundary (`--auto`):** Defaults to `--auto-policy read_only` (only read-only inspection/recon commands auto-run; mutating/network-write commands require interactive confirmation or block fail-closed when piped) and fences all scan/tool output in `<untrusted_data>` tags so hidden instructions cannot steer actions. Destructive shell commands are gated unconditionally.
+  - **Custom Tools:** Add declarative JSON tool manifests in `~/.config/mahi-assistant/tools/*.json` (fixed executable with `shell=False`, regex-validated parameters, shell/interpreter binaries forbidden) or register tools programmatically via `ToolRegistry`.
 - **Emergency Kill-Switch:** Press `Ctrl+Alt+K` or move the cursor to top-left corner `(0,0)`.
+- **Pre-Build Package Audit:** Run `python3 scripts/verify-bookworm-packages.py` to verify every package in `config/package-lists/mahi.list.chroot` against Debian 12 (`bookworm`) indexes before building.
+

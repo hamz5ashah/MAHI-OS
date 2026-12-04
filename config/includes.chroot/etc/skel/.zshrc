@@ -62,12 +62,16 @@ alias ai='mahi-agent'
 alias burp='burpsuite-pro'
 alias bcli='burp-cli'
 alias cap='ws-cap'
-alias sysinfo='fastfetch'
+alias sysinfo='command -v fastfetch >/dev/null 2>&1 && fastfetch || neofetch'
 alias kill-ai='touch /tmp/mahi-agent-kill && echo "ماہی AI Kill-Switch triggered."'
 alias ports='ss -tulnp'
 alias myip='ip -brief -color addr'
 
-# Display compact fastfetch identity on interactive login shells if available
-if [[ -o login && -x /usr/bin/fastfetch && -z "${MAHI_NO_BANNER:-}" ]]; then
-    fastfetch 2>/dev/null || true
+# Display compact system identity banner on interactive login shells if available
+if [[ -o login && -z "${MAHI_NO_BANNER:-}" ]]; then
+    if command -v fastfetch >/dev/null 2>&1; then
+        fastfetch 2>/dev/null || true
+    elif command -v neofetch >/dev/null 2>&1; then
+        neofetch 2>/dev/null || true
+    fi
 fi

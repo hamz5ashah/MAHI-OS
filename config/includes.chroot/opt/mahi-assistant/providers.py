@@ -1,10 +1,10 @@
 """
 Hot-Switchable Multi-Provider LLM Engine for ماہی Assistant.
 Supports:
-  1. Google Gemini      (gemini-2.5-pro, gemini-2.5-flash)
-  2. Anthropic Claude   (claude-sonnet-4-6, claude-opus-4-6 + Computer Use schema)
-  3. DeepSeek           (deepseek-chat, deepseek-reasoner)
-  4. Local Ollama       (http://127.0.0.1:11434 — qwen2.5-vl, qwen2.5-coder, llama3.2-vision)
+  1. Google Gemini          (gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-3.1-flash-lite)
+  2. Anthropic Claude       (claude-sonnet-4-6, claude-opus-4-6 + Computer Use schema)
+  3. DeepSeek V4            (deepseek-flash, deepseek-v4-pro; replaces retired deepseek-chat/reasoner)
+  4. Local Phantom / Ollama (http://127.0.0.1:11434 — qwen2.5vl, qwen2.5-coder, llama3.2-vision)
 Uses Python standard library HTTP so zero brittle SDK version conflicts occur in Debian live images.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-from config import resolve_api_key, resolve_model
+from config import normalize_provider, resolve_api_key, resolve_model
 
 
 @dataclass
@@ -45,6 +45,7 @@ def build_gemini_payload(
     messages: list[dict[str, str]],
     system_prompt: str,
     screenshot_b64: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     contents: list[dict[str, Any]] = []
     for idx, msg in enumerate(messages):
@@ -53,11 +54,16 @@ def build_gemini_payload(
         if screenshot_b64 and role == "user" and idx == len(messages) - 1:
             parts.append({"inline_data": {"mime_type": "image/png", "data": screenshot_b64}})
         contents.append({"role": role, "parts": parts})
-    return {
+
+    payload: dict[str, Any] = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.25},
     }
+    # Gemini 4 models (gemini-4-neon/hydrogen/carbon/argon) reject deprecated
+    # sampling parameters like temperature; omit generationConfig.temperature for them.
+    if model and not model.startswith("gemini-4-"):
+        payload["generationConfig"] = {"temperature": 0.25}
+    return payload
 
 
 def build_claude_payload(
@@ -106,17 +112,35 @@ def build_deepseek_payload(
     model: str,
     messages: list[dict[str, str]],
     system_prompt: str,
+    screenshot_b64: str | None = None,
+    enable_thinking: bool | None = None,
 ) -> dict[str, Any]:
-    ds_msgs = [{"role": "system", "content": system_prompt}]
-    for msg in messages:
-        ds_msgs.append({"role": msg["role"], "content": msg["content"]})
+    """Build OpenAI-compatible payload for DeepSeek V4 (deepseek-flash, deepseek-v4-pro).
+
+    Both V4 models enable thinking mode by default where temperature is unsupported.
+    `deepseek-flash` also accepts vision inputs; `deepseek-v4-pro` is text-only.
+    """
+    ds_msgs: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for idx, msg in enumerate(messages):
+        if screenshot_b64 and model == "deepseek-flash" and msg["role"] == "user" and idx == len(messages) - 1:
+            content: Any = [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{screenshot_b64}"}},
+                {"type": "text", "text": msg["content"]},
+            ]
+        else:
+            content = msg["content"]
+        ds_msgs.append({"role": msg["role"], "content": content})
+
     payload: dict[str, Any] = {
         "model": model,
         "messages": ds_msgs,
         "stream": False,
     }
-    if model != "deepseek-reasoner":
+    if enable_thinking is False:
+        payload["thinking"] = {"type": "disabled"}
         payload["temperature"] = 0.25
+    elif enable_thinking is True:
+        payload["thinking"] = {"type": "enabled"}
     return payload
 
 
@@ -140,6 +164,7 @@ def build_ollama_payload(
 
 
 def list_ollama_models(ollama_url: str = "http://127.0.0.1:11434") -> list[str]:
+    """Query local Phantom / Ollama-compatible runtime for pulled models."""
     url = f"{ollama_url.rstrip('/')}/api/tags"
     try:
         with urllib.request.urlopen(url, timeout=3) as resp:
@@ -164,7 +189,7 @@ def call_provider(
     enable_computer_use: bool = False,
     screen_size: tuple[int, int] = (1280, 720),
 ) -> ProviderResponse:
-    provider = (provider_override or cfg.get("provider", "gemini")).lower()
+    provider = normalize_provider(str(provider_override or cfg.get("provider", "gemini")))
     model = resolve_model(cfg, provider, model_override)
 
     if provider == "gemini":
@@ -172,7 +197,7 @@ def call_provider(
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not set. Export GEMINI_API_KEY or configure via GUI / '/key gemini <key>'.")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        payload = build_gemini_payload(messages, system_prompt, screenshot_b64)
+        payload = build_gemini_payload(messages, system_prompt, screenshot_b64, model=model)
         raw = _http_post_json(url, payload, headers={})
         candidates = raw.get("candidates", [])
         parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
@@ -213,7 +238,12 @@ def call_provider(
         if not api_key:
             raise RuntimeError("DEEPSEEK_API_KEY is not set. Export DEEPSEEK_API_KEY or configure via GUI / '/key deepseek <key>'.")
         url = "https://api.deepseek.com/chat/completions"
-        payload = build_deepseek_payload(model, messages, system_prompt)
+        payload = build_deepseek_payload(
+            model,
+            messages,
+            system_prompt,
+            screenshot_b64=screenshot_b64 if model == "deepseek-flash" else None,
+        )
         raw = _http_post_json(url, payload, headers={"Authorization": f"Bearer {api_key}"})
         choices = raw.get("choices", [])
         text = choices[0].get("message", {}).get("content", "").strip() if choices else ""
@@ -227,4 +257,4 @@ def call_provider(
         text = raw.get("message", {}).get("content", "").strip()
         return ProviderResponse(text=text, provider=provider, model=model, raw=raw)
 
-    raise RuntimeError(f"Unknown provider '{provider}'. Supported: gemini, claude, deepseek, ollama.")
+    raise RuntimeError(f"Unknown provider '{provider}'. Supported: gemini, claude, deepseek, ollama (alias: phantom).")

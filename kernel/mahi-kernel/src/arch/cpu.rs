@@ -1,0 +1,247 @@
+//! Minimal audited x86_64 privileged CPU instructions and security register setup.
+//!
+//! Primary references:
+//! - Intel SDM Vol. 2A `CPUID`, `LGDT`, `LIDT`, `LTR`, `RDMSR`, `WRMSR`
+//! - Intel SDM Vol. 3A Section 2.5 (Control Registers `CR0`, `CR2`, `CR4`)
+//! - Intel SDM Vol. 3A Section 3.5.1 (GDT loading and segment reload)
+//! - Intel SDM Vol. 3A Section 6.14 (IDT loading)
+
+use core::arch::asm;
+
+use mahi_arch::gdt::{selectors, DescriptorTablePointer, SegmentSelector};
+use mahi_arch::security::{
+    plan_hardening, CpuSecurityFeatures, HardeningPlan, IA32_EFER_MSR,
+};
+
+/// Disable maskable hardware interrupts (`CLI`).
+#[inline]
+pub fn disable_interrupts() {
+    // SAFETY: Clearing RFLAGS.IF is always safe in Ring 0.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
+}
+
+/// Disable interrupts and halt the CPU forever (`CLI; HLT` loop).
+pub fn halt_forever() -> ! {
+    disable_interrupts();
+    loop {
+        // SAFETY: HLT in Ring 0 with interrupts disabled parks the core cleanly.
+        unsafe {
+            asm!("hlt", options(nomem, nostack));
+        }
+    }
+}
+
+/// Load a new GDT, far-reload `CS`, reload `DS/ES/SS`, zero `FS/GS`, and load `TR`.
+///
+/// # Safety
+/// - `gdt_ptr` must point to a valid, `'static` `GdtTable` containing valid 64-bit
+///   `KERNEL_CODE` (`0x08`), `KERNEL_DATA` (`0x10`), and Available 64-bit TSS (`0x28`).
+/// - Must be called in Ring 0 with interrupts disabled.
+pub unsafe fn load_gdt_and_tss(
+    gdt_ptr: &DescriptorTablePointer,
+    tss_selector: SegmentSelector,
+) {
+    let kcs = selectors::KERNEL_CODE.raw() as u64;
+    let kds = selectors::KERNEL_DATA.raw();
+    let tr = tss_selector.raw();
+
+    // SAFETY: Caller guarantees valid static GDT and TSS descriptors at the fixed selectors.
+    unsafe {
+        asm!(
+            "lgdt [{gdt_ptr}]",
+            // Reload CS via 64-bit far return (`retfq` / `o64 retf` in Intel syntax).
+            "push {kcs}",
+            "lea {tmp}, [rip + 2f]",
+            "push {tmp}",
+            "retfq",
+            "2:",
+            // Reload data/stack segment selectors.
+            "mov ds, {kds:x}",
+            "mov es, {kds:x}",
+            "mov ss, {kds:x}",
+            // Zero FS and GS selectors (Stage 4 will configure per-CPU GS_BASE via MSR).
+            "xor {tmp:e}, {tmp:e}",
+            "mov fs, {tmp:x}",
+            "mov gs, {tmp:x}",
+            // Load the 64-bit Task Register.
+            "ltr {tr:x}",
+            gdt_ptr = in(reg) gdt_ptr,
+            kcs = in(reg) kcs,
+            kds = in(reg) kds,
+            tr = in(reg) tr,
+            tmp = out(reg) _,
+        );
+    }
+}
+
+/// Load the 64-bit Interrupt Descriptor Table (`LIDT`).
+///
+/// # Safety
+/// `idt_ptr` must reference a valid, `'static` 256-entry `IdtTable` whose gate selectors
+/// and handler addresses are valid in the currently loaded GDT and address space.
+pub unsafe fn load_idt(idt_ptr: &DescriptorTablePointer) {
+    // SAFETY: Caller guarantees valid static IDT.
+    unsafe {
+        asm!(
+            "lidt [{idt_ptr}]",
+            idt_ptr = in(reg) idt_ptr,
+            options(readonly, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Execute `CPUID` with the given `leaf` (`EAX`) and `subleaf` (`ECX`).
+///
+/// Uses Rust's architectural `core::arch::x86_64::__cpuid_count` intrinsic so LLVM
+/// handles `RBX` preservation cleanly without manual inline assembly.
+pub fn cpuid(leaf: u32, subleaf: u32) -> (u32, u32, u32, u32) {
+    let res = core::arch::x86_64::__cpuid_count(leaf, subleaf);
+    (res.eax, res.ebx, res.ecx, res.edx)
+}
+
+#[inline]
+pub fn read_cr0() -> u64 {
+    let val: u64;
+    // SAFETY: Reading CR0 is side-effect free in Ring 0.
+    unsafe {
+        asm!("mov {}, cr0", out(reg) val, options(nomem, nostack, preserves_flags));
+    }
+    val
+}
+
+/// # Safety
+/// Caller must only set architecturally valid CR0 bits compatible with long mode.
+#[inline]
+pub unsafe fn write_cr0(val: u64) {
+    unsafe {
+        asm!("mov cr0, {}", in(reg) val, options(nomem, nostack, preserves_flags));
+    }
+}
+
+#[inline]
+pub fn read_cr2() -> u64 {
+    let val: u64;
+    // SAFETY: Reading CR2 (page-fault linear address) is side-effect free in Ring 0.
+    unsafe {
+        asm!("mov {}, cr2", out(reg) val, options(nomem, nostack, preserves_flags));
+    }
+    val
+}
+
+#[inline]
+pub fn read_cr4() -> u64 {
+    let val: u64;
+    // SAFETY: Reading CR4 is side-effect free in Ring 0.
+    unsafe {
+        asm!("mov {}, cr4", out(reg) val, options(nomem, nostack, preserves_flags));
+    }
+    val
+}
+
+/// # Safety
+/// Caller must ensure every enabled CR4 feature bit is supported by CPUID.
+#[inline]
+pub unsafe fn write_cr4(val: u64) {
+    unsafe {
+        asm!("mov cr4, {}", in(reg) val, options(nomem, nostack, preserves_flags));
+    }
+}
+
+/// Read a 64-bit Model-Specific Register (`RDMSR`).
+///
+/// # Safety
+/// Caller must ensure `msr` is a valid architectural MSR on this CPU.
+#[inline]
+pub unsafe fn read_msr(msr: u32) -> u64 {
+    let lo: u32;
+    let hi: u32;
+    unsafe {
+        asm!(
+            "rdmsr",
+            in("ecx") msr,
+            out("eax") lo,
+            out("edx") hi,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    ((hi as u64) << 32) | (lo as u64)
+}
+
+/// Write a 64-bit Model-Specific Register (`WRMSR`).
+///
+/// # Safety
+/// Caller must ensure `msr` is valid and `val` preserves all required reserved/mode bits.
+#[inline]
+pub unsafe fn write_msr(msr: u32, val: u64) {
+    let lo = val as u32;
+    let hi = (val >> 32) as u32;
+    unsafe {
+        asm!(
+            "wrmsr",
+            in("ecx") msr,
+            in("eax") lo,
+            in("edx") hi,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Query CPUID for NX, SMEP, and SMAP support.
+pub fn query_security_features() -> CpuSecurityFeatures {
+    let (max_basic, _, _, _) = cpuid(0, 0);
+    let leaf7_ebx = if max_basic >= 7 {
+        cpuid(7, 0).1
+    } else {
+        0
+    };
+    let (max_ext, _, _, _) = cpuid(0x8000_0000, 0);
+    let ext1_edx = if max_ext >= 0x8000_0001 {
+        cpuid(0x8000_0001, 0).3
+    } else {
+        0
+    };
+    CpuSecurityFeatures::from_cpuid(max_basic, leaf7_ebx, max_ext, ext1_edx)
+}
+
+/// Enable supported CPU architectural mitigations (`CR0.WP`, `IA32_EFER.NXE`, `CR4.SMEP`, `CR4.SMAP`).
+///
+/// # Safety
+/// Must be called in Ring 0 while running on supervisor-only (`U/S = 0`) page tables
+/// (guaranteed by OVMF identity maps and later by Stage 2 kernel page tables).
+pub unsafe fn apply_cpu_hardening() -> (CpuSecurityFeatures, HardeningPlan) {
+    let features = query_security_features();
+    let cur_cr0 = read_cr0();
+    let cur_cr4 = read_cr4();
+    // SAFETY: `IA32_EFER` (`0xC000_0080`) is architectural on all x86_64 CPUs.
+    let cur_efer = unsafe { read_msr(IA32_EFER_MSR) };
+
+    let plan = plan_hardening(cur_cr0, cur_cr4, cur_efer, features);
+
+    // SAFETY: `plan_hardening` only sets CR0.WP and CPUID-verified NXE/SMEP/SMAP bits.
+    unsafe {
+        if plan.new_efer != cur_efer {
+            write_msr(IA32_EFER_MSR, plan.new_efer);
+        }
+        if plan.new_cr0 != cur_cr0 {
+            write_cr0(plan.new_cr0);
+        }
+        if plan.new_cr4 != cur_cr4 {
+            write_cr4(plan.new_cr4);
+        }
+    }
+
+    (features, plan)
+}
+
+/// Trigger software breakpoint `#BP` (vector 3) to verify IDT dispatch and `iretq` return.
+///
+/// # Safety
+/// Must only be called after our own IDT with a returning `#BP` handler is loaded.
+pub unsafe fn trigger_breakpoint_selftest() {
+    // SAFETY: Our Stage 1 IDT installs a safe returning handler for vector 3 (`#BP`).
+    unsafe {
+        asm!("int3", clobber_abi("sysv64"));
+    }
+}

@@ -1,0 +1,184 @@
+//! Audited UEFI 2.10 boot handoff: table validation, memory map capture, and `ExitBootServices`.
+//!
+//! Primary references:
+//! - UEFI 2.10 Section 4.3 (`EFI_SYSTEM_TABLE`), Section 4.4 (`EFI_BOOT_SERVICES`)
+//! - UEFI 2.10 Section 7.2 (`GetMemoryMap`), Section 7.4 (`ExitBootServices`),
+//!   Section 7.5 (`SetWatchdogTimer`).
+
+use core::cell::UnsafeCell;
+use core::ptr;
+
+use mahi_arch::uefi_abi::{
+    summarize_memory_map, Handle, MemoryMapError, MemoryMapSummary, Status, SystemTable,
+    EFI_BOOT_SERVICES_SIGNATURE, EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
+};
+
+use crate::arch::cpu;
+
+/// Static 64 KiB 16-byte-aligned buffer holding the final UEFI memory map snapshot.
+/// Using a static buffer avoids calling `AllocatePool` between `GetMemoryMap` and
+/// `ExitBootServices`, which would invalidate `map_key`.
+const MEMORY_MAP_BUF_SIZE: usize = 64 * 1024;
+
+#[repr(C, align(16))]
+struct MemoryMapBuffer(UnsafeCell<[u8; MEMORY_MAP_BUF_SIZE]>);
+
+// SAFETY: Written once during single-threaded UEFI boot before `ExitBootServices`.
+unsafe impl Sync for MemoryMapBuffer {}
+
+static MEMORY_MAP_BUF: MemoryMapBuffer = MemoryMapBuffer(UnsafeCell::new([0; MEMORY_MAP_BUF_SIZE]));
+
+/// Verified boot handoff information passed to safe `kernel_main` after `ExitBootServices`.
+#[derive(Copy, Clone, Debug)]
+pub struct BootInfo {
+    pub uefi_revision: u32,
+    pub firmware_revision: u32,
+    pub descriptor_size: usize,
+    pub descriptor_version: u32,
+    pub memory_map_bytes: usize,
+    pub memory_summary: MemoryMapSummary,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum UefiBootError {
+    NullSystemTable,
+    BadSystemTableSignature(u64),
+    NullBootServices,
+    BadBootServicesSignature(u64),
+    MemoryMapBufferTooSmall(usize),
+    GetMemoryMapFailed(Status),
+    UnsupportedDescriptorVersion(u32),
+    ExitBootServicesFailed(Status),
+    InvalidMemoryMap(MemoryMapError),
+}
+
+impl core::fmt::Display for UefiBootError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::NullSystemTable => write!(f, "null EFI_SYSTEM_TABLE pointer"),
+            Self::BadSystemTableSignature(sig) => {
+                write!(f, "invalid EFI_SYSTEM_TABLE signature {sig:#018x}")
+            }
+            Self::NullBootServices => write!(f, "null EFI_BOOT_SERVICES pointer"),
+            Self::BadBootServicesSignature(sig) => {
+                write!(f, "invalid EFI_BOOT_SERVICES signature {sig:#018x}")
+            }
+            Self::MemoryMapBufferTooSmall(req) => {
+                write!(f, "memory map buffer too small (firmware requires {req} bytes)")
+            }
+            Self::GetMemoryMapFailed(st) => write!(f, "GetMemoryMap failed with status {:#x}", st.0),
+            Self::UnsupportedDescriptorVersion(v) => {
+                write!(f, "unsupported EFI_MEMORY_DESCRIPTOR version {v}")
+            }
+            Self::ExitBootServicesFailed(st) => {
+                write!(f, "ExitBootServices failed with status {:#x}", st.0)
+            }
+            Self::InvalidMemoryMap(err) => write!(f, "invalid UEFI memory map ({err:?})"),
+        }
+    }
+}
+
+/// Validate UEFI tables, disable firmware watchdog, capture the memory map, and
+/// transition ownership from UEFI firmware to Mahi Kernel via `ExitBootServices`.
+///
+/// # Safety
+/// Must be called once from `efi_main` with the raw `image_handle` and `system_table`
+/// passed by UEFI firmware according to UEFI 2.10 Section 4.1.
+pub unsafe fn exit_uefi_boot_services(
+    image_handle: Handle,
+    system_table: *mut SystemTable,
+) -> Result<BootInfo, UefiBootError> {
+    if system_table.is_null() {
+        return Err(UefiBootError::NullSystemTable);
+    }
+
+    // SAFETY: Caller passes firmware's `EFI_SYSTEM_TABLE` pointer; validated non-null above.
+    let st = unsafe { &*system_table };
+    if st.hdr.signature != EFI_SYSTEM_TABLE_SIGNATURE {
+        return Err(UefiBootError::BadSystemTableSignature(st.hdr.signature));
+    }
+    if st.boot_services.is_null() {
+        return Err(UefiBootError::NullBootServices);
+    }
+
+    // SAFETY: Validated non-null `EFI_BOOT_SERVICES` pointer from validated `SystemTable`.
+    let bs = unsafe { &*st.boot_services };
+    if bs.hdr.signature != EFI_BOOT_SERVICES_SIGNATURE {
+        return Err(UefiBootError::BadBootServicesSignature(bs.hdr.signature));
+    }
+
+    let uefi_revision = st.hdr.revision;
+    let firmware_revision = st.firmware_revision;
+
+    // Disable the UEFI 5-minute boot watchdog timer (UEFI 2.10 Section 7.5: timeout = 0 disables).
+    // SAFETY: Validated `BootServices` function pointer; ignore non-fatal unsupported status.
+    let _ = unsafe { (bs.set_watchdog_timer)(0, 0, 0, ptr::null()) };
+
+    let buf_ptr = MEMORY_MAP_BUF.0.get() as *mut u8;
+
+    // UEFI 2.10 Section 7.4.6: If `ExitBootServices` fails with `EFI_INVALID_PARAMETER`
+    // because the memory map changed, re-fetch `GetMemoryMap` and retry immediately.
+    let mut final_map_len = 0usize;
+    let mut final_desc_size = 0usize;
+    let mut final_desc_ver = 0u32;
+    let mut last_exit_status = Status::INVALID_PARAMETER;
+
+    for _attempt in 0..4 {
+        let mut map_size = MEMORY_MAP_BUF_SIZE;
+        let mut map_key = 0usize;
+        let mut desc_size = 0usize;
+        let mut desc_ver = 0u32;
+
+        // SAFETY: `buf_ptr` points to a 64 KiB 16-byte-aligned static buffer; all out-pointers are valid.
+        let status = unsafe {
+            (bs.get_memory_map)(
+                &mut map_size,
+                buf_ptr,
+                &mut map_key,
+                &mut desc_size,
+                &mut desc_ver,
+            )
+        };
+
+        if status == Status::BUFFER_TOO_SMALL {
+            return Err(UefiBootError::MemoryMapBufferTooSmall(map_size));
+        }
+        if !status.is_success() {
+            return Err(UefiBootError::GetMemoryMapFailed(status));
+        }
+        if desc_ver != EFI_MEMORY_DESCRIPTOR_VERSION {
+            return Err(UefiBootError::UnsupportedDescriptorVersion(desc_ver));
+        }
+
+        // SAFETY: Passing `image_handle` and fresh `map_key` returned by `GetMemoryMap`.
+        let exit_status = unsafe { (bs.exit_boot_services)(image_handle, map_key) };
+        if exit_status.is_success() {
+            // Immediately mask hardware interrupts so no firmware timer IRQ fires before our IDT.
+            cpu::disable_interrupts();
+            final_map_len = map_size;
+            final_desc_size = desc_size;
+            final_desc_ver = desc_ver;
+            last_exit_status = exit_status;
+            break;
+        }
+        last_exit_status = exit_status;
+    }
+
+    if !last_exit_status.is_success() {
+        return Err(UefiBootError::ExitBootServicesFailed(last_exit_status));
+    }
+
+    // SAFETY: `final_map_len <= MEMORY_MAP_BUF_SIZE` was written by `GetMemoryMap` and is now immutable.
+    let map_slice = unsafe { core::slice::from_raw_parts(buf_ptr, final_map_len) };
+    let memory_summary =
+        summarize_memory_map(map_slice, final_desc_size).map_err(UefiBootError::InvalidMemoryMap)?;
+
+    Ok(BootInfo {
+        uefi_revision,
+        firmware_revision,
+        descriptor_size: final_desc_size,
+        descriptor_version: final_desc_ver,
+        memory_map_bytes: final_map_len,
+        memory_summary,
+    })
+}

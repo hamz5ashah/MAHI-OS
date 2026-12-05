@@ -1,0 +1,15 @@
+[package]
+name = "mahi-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mahi OS Stage 1 bare-metal x86_64 UEFI kernel (no_std)"
+
+[[bin]]
+name = "mahi-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+mahi-arch = { path = "../mahi-arch" }

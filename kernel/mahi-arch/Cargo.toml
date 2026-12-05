@@ -1,0 +1,9 @@
+[package]
+name = "mahi-arch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure no_std x86_64 architecture, UEFI ABI, descriptor, UART, and security primitives for Mahi Kernel"
+
+[lib]
+path = "src/lib.rs"

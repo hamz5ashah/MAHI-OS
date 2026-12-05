@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# ماہی Autonomous Tri-Lingual AI Agent (CLI & Stdin Pipe Launcher)
-exec python3 /opt/mahi-assistant/cli.py "$@"

@@ -1,6 +1,6 @@
 # ==============================================================================
 # ماہی (mahi.iso) — Complete Debian Package Manifest
-# Kernel, Firmware, Performance, Offensive Security, Dual GUI/CLI, Tri-Lingual, AI
+# Kernel, Firmware, Performance, Offensive Security, Dual GUI/CLI, Tri-Lingual
 # ==============================================================================
 
 # --- Core Kernel, Live Boot, Systemd & Non-Free Hardware Firmware ---
@@ -12,6 +12,7 @@ systemd
 systemd-sysv
 dbus
 sudo
+ufw
 ca-certificates
 gnupg
 apt-transport-https
@@ -55,9 +56,7 @@ python3
 python3-pip
 python3-venv
 python3-requests
-python3-rich
 python3-tk
-python3-xlib
 python3-pil
 golang
 git
@@ -151,6 +150,8 @@ dialog
 whiptail
 zenity
 libnotify-bin
+xclip
+xsel
 
 # --- Tri-Lingual (English / اردو / Roman Urdu) Locales, RTL, Fonts & Input ---
 locales
@@ -167,16 +168,6 @@ fonts-firacode
 fonts-dejavu-core
 libharfbuzz0b
 libfribidi0
-
-# --- Autonomous GUI Perception, OCR & Motor Automation ---
-xdotool
-xclip
-xsel
-wmctrl
-scrot
-tesseract-ocr
-tesseract-ocr-eng
-tesseract-ocr-urd
 
 # --- Calamares Disk Installer (live + installer combo) ---
 calamares-settings-debian

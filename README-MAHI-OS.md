@@ -1,6 +1,8 @@
 # ماہی (`mahi.iso`) — Debian `live-build` Linux OS Build Guide
 
-A production-ready x86_64 Linux OS build project compiled with Debian `live-build`, modeled after a supercharged Kali Linux with **first-class dual GUI (XFCE4) + Pure CLI (Headless)** parity, abyssal teal (`#030e14`) & luminous ice-cyan (`#5be2ff`) aesthetics, native **English, اردو (Urdu), and Roman Urdu** support, an 8-second Video-to-Plymouth boot animation, dual Wireshark/Burp Suite Pro workflows, and a built-in autonomous multi-provider AI agent.
+A Debian 12 (`bookworm`) x86_64 live-build security Linux OS with **dual GUI (XFCE4) + Pure CLI (Headless)** modes, abyssal teal (`#030e14`) & luminous ice-cyan (`#5be2ff`) aesthetics, native **English, اردو (Urdu), and Roman Urdu** UI support, an 8-second Video-to-Plymouth boot animation, Wireshark/Burp Suite Pro workflows, a Calamares disk installer, and hardened host defaults.
+
+> **Experimental kernel track:** `kernel/` contains a separate from-scratch Rust `no_std` x86_64 UEFI kernel track (`make -C kernel check`). It does **not** modify or replace the Debian/Linux ISO until it passes its staged acceptance gates.
 
 ---
 
@@ -14,7 +16,7 @@ sudo apt-get update && sudo apt-get install -y \
   qemu-system-x86 qemu-utils ovmf
 ```
 
-> **Build host must be Debian, not Ubuntu.** `build.sh` calls `lb config` with `--bootloaders` (plural), `--image-name`, and `--updates`. Ubuntu 22.04 (jammy)'s `live-build` package is a much older `3.0~a57` build that only has the singular `--bootloader` (and doesn't list `grub-efi` as one of its values), and has neither `--image-name` nor `--updates` at all — `lb config` will reject these flags outright on that host. Use Debian 12 (bookworm) or 13 (trixie) instead, on bare metal, in a VM, or as a WSL2 distro (the default WSL2 "Ubuntu" distro does **not** qualify — install a Debian WSL2 image instead).
+> **Build host must be Debian, not Ubuntu.** `build.sh` calls `lb config` with `--bootloaders` (plural), `--image-name`, and `--updates`. Ubuntu 22.04 (jammy)'s `live-build` package is an older `3.0~a57` build that only has singular `--bootloader` (without `grub-efi`), and has neither `--image-name` nor `--updates`. Use Debian 12 (`bookworm`) or 13 (`trixie`) on bare metal, in a VM, or as a Debian WSL2 image.
 >
 > **WSL2 Note:** Always clone/copy this project inside the native Linux filesystem (e.g. `~/mahi-os`, NOT `/mnt/c/...`) so Linux permissions, symlinks, and chroot devices work reliably during `lb build`.
 
@@ -40,6 +42,7 @@ cp /path/to/burpsuite_pro.jar       assets/burpsuite_pro.jar
 
 ```bash
 chmod +x build.sh run-qemu.sh scripts/build-plymouth-from-video.sh scripts/generate-default-assets.py
+python3 scripts/verify-bookworm-packages.py
 sudo ./build.sh
 ```
 
@@ -81,7 +84,7 @@ mkfs.ext4 -L persistence persistence.img
 2. Allocate **4–8 GB RAM** and **4+ vCPUs**, Video Memory **128 MB** (VMSVGA, 3D acceleration optional).
 3. Attach `mahi.iso` to the Optical Drive (Storage -> IDE/SATA controller).
 4. Start the VM and choose **ماہی Live (GUI Desktop)** or **ماہی Live (Pure CLI / Headless)** in GRUB.
-5. Default login: username `mahi`, password `mahi` (passwordless `sudo`).
+5. Live session login: username `mahi`, password `mahi` (root password is locked; use `sudo`).
 
 ### Bare-Metal Bootable USB Flash
 ```bash
@@ -93,20 +96,21 @@ sudo dd if=mahi.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ## 5. Key Dual GUI + CLI Commands Inside ماہی
 
 - **Mode Switcher:** `mahi-mode cli` | `mahi-mode gui` | `mahi-mode default [gui|cli]` | `startx`
-- **Virtual TTYs & Remote SSH:** `Ctrl+Alt+F1..F6` (CLI), `Ctrl+Alt+F7` (GUI), `mahi-ssh on|off`
+- **Virtual TTYs & Remote SSH:** `Ctrl+Alt+F1..F6` (CLI), `Ctrl+Alt+F7` (GUI), `mahi-ssh on|off|status` (opt-in, key-only by default; use `mahi-ssh on --allow-password` only after changing your password with `passwd`).
+- **Disk Installer:** Launch **Install ماہی** from the Desktop or Whisker Menu (`install-debian`, backed by Debian's `calamares-settings-debian` with dynamic build-time branding in Hook `0400`).
 - **Tri-Lingual System:** `mahi-lang --set [en|ur|roman-ur]` | `mahi-lang --gui` | `Alt+Shift` keyboard switch (`xkb:us::eng`, `xkb:pk:urd-phonetic:urd`, and bookworm `m17n:ur:phonetic`).
-  - *Scope:* Switching immediately updates Mahi app & Calamares installer launchers, XFCE panel badge, keyboard/IBus engine, and `mahi-assistant` GUI/CLI/AI language. Upstream GTK/XFCE applications pick up `LANG`/`LC_MESSAGES`/`GTK_TEXT_DIRECTION` on new windows or re-login (Roman Urdu uses `en_US.UTF-8` for upstream POSIX tools since no `roman-ur` glibc locale exists).
+  - *Immediate scope:* Updates `~/.config/mahi/lang` & `lang.env`, active IBus/XKB keyboard engine, XFCE panel language badge (`genmon-10`), and localized Mahi + Calamares (`install-debian.desktop`) launchers (with XFCE `gio` trust checksum refresh).
+  - *New window / re-login scope:* `LANG`, `LC_MESSAGES`, and `GTK_TEXT_DIRECTION` apply to newly opened terminals and upstream GTK/XFCE applications (already-running windows do not hot-reload gettext locales).
+  - *Known Debian 12 bookworm limits:* Roman Urdu has no POSIX glibc locale (upstream Debian tools use `en_US.UTF-8` while Mahi launchers/menus switch to Roman Urdu). Debian 12's `m17n-db` (`1.8.0-5`) ships only `ur-phonetic.mim` (a 1-to-1 single-key phonetic Urdu layout), **not** multi-word Roman-Urdu-to-Urdu transliteration; Roman Urdu mode therefore keeps `xkb:us::eng` active for Latin typing, and `Alt+Shift` toggles Urdu script at any time.
+- **Hardening Defaults:**
+  - **Root account locked** (`passwd -l root`): prevents a hardcoded root password from leaking onto live sessions or Calamares-installed disks (`calamares-settings-debian` sets `setRootPassword: false`).
+  - **Live-only passwordless sudo:** Hook `0010` does not write `/etc/sudoers.d/mahi`; Debian `live-config` (`0040-sudo`) provides live-session passwordless sudo in `/etc/sudoers.d/live` and is removed by Calamares on disk install, so installed systems require a password for `sudo`.
+  - **OpenSSH disabled & key-only by default:** `/etc/ssh/sshd_config.d/50-mahi-hardening.conf` enforces `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitEmptyPasswords no`, `X11Forwarding no`, and `MaxAuthTries 3`. `mahi-ssh on` opens rate-limited `ufw limit 22/tcp`, and `mahi-ssh off` disables SSH and closes port `22/tcp`.
+  - **Default-deny firewall (`ufw`):** Hook `0150` enables `ufw.service` on boot with `DEFAULT_INPUT_POLICY="DROP"`, `DEFAULT_OUTPUT_POLICY="ACCEPT"`, and `DEFAULT_FORWARD_POLICY="DROP"`.
 - **Performance Tuning:** `perf-mode [performance|balanced|powersave|status|--menu]`
 - **Packet Capture:** `ws-cap live -i eth0 -f "http or dns"` | `ws-cap save --gui` | `ws-cap analyze file.pcapng --http`
 - **Burp Suite Pro:** `burpsuite-pro` | `burp-cli headless --project audit.burp` | `burp-cli scan https://target` | `burp-cli issues 1 --export report.json` | `burp-cli proxy --port 8080 --upstream 127.0.0.1:8081`
-- **Autonomous AI Agent:** `mahi-assistant-gui` (`Super+Space`, dedicated shortcut — no conflict with `Alt+Shift` keyboard toggle), `mahi-agent` (REPL), or pipe CLI output:
-  ```bash
-  # Providers: gemini (gemini-4-neon), claude (claude-sonnet-4-6), deepseek (deepseek-flash / deepseek-v4-pro), phantom/ollama (qwen2.5vl / qwen2.5-coder)
-  nmap -sV 10.10.10.1 | mahi-agent --provider deepseek "roman urdu mein explain karo"
-  mahi-agent --auto "check open listening ports and summarize risks"
-  ```
-  - **Trust Boundary (`--auto`):** Defaults to `--auto-policy read_only` (only read-only inspection/recon commands auto-run; mutating/network-write commands require interactive confirmation or block fail-closed when piped) and fences all scan/tool output in `<untrusted_data>` tags so hidden instructions cannot steer actions. Destructive shell commands are gated unconditionally.
-  - **Custom Tools:** Add declarative JSON tool manifests in `~/.config/mahi-assistant/tools/*.json` (fixed executable with `shell=False`, regex-validated parameters, shell/interpreter binaries forbidden) or register tools programmatically via `ToolRegistry`.
-- **Emergency Kill-Switch:** Press `Ctrl+Alt+K` or move the cursor to top-left corner `(0,0)`.
-- **Pre-Build Package Audit:** Run `python3 scripts/verify-bookworm-packages.py` to verify every package in `config/package-lists/mahi.list.chroot` against Debian 12 (`bookworm`) indexes before building.
-
+- **Verification & Pre-Build Audit:**
+  - `python3 scripts/verify-bookworm-packages.py` — Audits every package in `config/package-lists/mahi.list.chroot` against Debian 12 (`bookworm`) indexes.
+  - `python3 -m pytest tests -v` — Runs syntax, schema, no-AI regression, bootloader, Calamares, tri-lingual, hardening, and `burp-cli` checks.
+  - `make -C kernel check` — Builds and runs the experimental Rust `no_std` kernel host unit tests and QEMU/OVMF serial boot test.

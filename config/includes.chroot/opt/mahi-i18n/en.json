@@ -7,17 +7,14 @@
   "ibus_engine": "xkb:us::eng",
   "panel_badge": "EN",
   "os_name": "ماہی",
-  "tagline": "Dual GUI + Pure CLI High-Performance Security & AI Workstation",
+  "tagline": "Dual GUI + Pure CLI High-Performance Security Workstation",
   "notifications": {
     "lang_switched_title": "ماہی Language Updated",
-    "lang_switched_body": "System interface switched to English (US). Keyboard: Alt+Shift.",
+    "lang_switched_body": "System interface switched to English (US). Keyboard: Alt+Shift (US / Urdu Phonetic).",
     "mode_cli": "Switching ماہی to Pure CLI / Headless mode...",
-    "mode_gui": "Launching ماہی Graphical Desktop (XFCE4)...",
-    "kill_switch": "Emergency Kill-Switch triggered! Autonomous control halted."
+    "mode_gui": "Launching ماہی Graphical Desktop (XFCE4)..."
   },
   "menu": {
-    "assistant_title": "ماہی Assistant",
-    "assistant_desc": "Autonomous Tri-Lingual AI Agent (Gemini, Claude, DeepSeek, Phantom)",
     "lang_title": "Language Switcher",
     "lang_desc": "Switch between English, اردو, and Roman Urdu",
     "recon_title": "Recon Console (Nmap + Masscan)",
@@ -32,19 +29,7 @@
   "cli": {
     "help_header": "ماہی Tri-Lingual System Help (English)",
     "prompt_choose_lang": "Select system language for ماہی:",
-    "assistant_welcome": "ماہی Assistant ready. Type a task, question, or /help.",
-    "assistant_cli_only": "Pure CLI / Headless mode detected — X11 GUI automation disabled; Shell engine active.",
-    "confirm_destructive": "Destructive command detected. Execute anyway? [y/N]: ",
     "aborted": "Action aborted by user.",
-    "gui_send": "Send",
-    "gui_stop": "KILL (Ctrl+Alt+K)",
-    "gui_provider": "Provider",
-    "gui_model": "Model",
-    "gui_language": "Language",
-    "gui_mode": "Mode",
-    "gui_keys": "API Keys",
-    "gui_keys_title": "ماہی Assistant — API Keys & Local Phantom",
-    "gui_save": "Save Configuration",
     "gui_cancel": "Cancel",
     "gui_apply": "Apply"
   }

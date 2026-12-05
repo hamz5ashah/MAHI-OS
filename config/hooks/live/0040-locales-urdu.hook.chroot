@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # ماہی Chroot Hook 0040 — Tri-Lingual Locales (en_US.UTF-8 + ur_PK.UTF-8),
-# Urdu Nastaliq/Amiri Fonts & IBus Keyboard Switching (Alt+Shift)
+# Urdu Nastaliq/Amiri Fonts & IBus/XKB Keyboard Switching (Alt+Shift)
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -25,7 +25,7 @@ XKBOPTIONS="grp:alt_shift_toggle,grp_led:scroll"
 BACKSPACE="guess"
 EOF
 
-# 3. Export IBus environment globally so GTK/Qt/X11 apps use IBus + m17n (Roman Urdu -> اردو)
+# 3. Export IBus environment globally so GTK/Qt/X11 apps share IBus engines
 cat > /etc/profile.d/mahi-i18n.sh <<'EOF'
 export GTK_IM_MODULE=ibus
 export QT_IM_MODULE=ibus
@@ -38,10 +38,11 @@ chmod 0644 /etc/profile.d/mahi-i18n.sh
 #    (1) English US / Roman Urdu (Latin): xkb:us::eng
 #    (2) Urdu Phonetic (XKB):             xkb:pk:urd-phonetic:urd
 #    (3) Urdu Phonetic (IBus m17n):       m17n:ur:phonetic
-#    Note: Verified against Debian 12 (bookworm) m17n-db filelist — bookworm
-#    ships /usr/share/m17n/ur-phonetic.mim only (there is no ur-itrans.mim).
-#    IBus engine switching uses Alt+Shift exclusively; Super+Space is reserved
-#    for mahi-assistant-gui in xfce4-keyboard-shortcuts.xml.
+#    Note: Verified directly in Debian 12 (bookworm) m17n-db 1.8.0-5:
+#    /usr/share/m17n/ur-phonetic.mim is the only Urdu .mim shipped, and it is a
+#    single-key phonetic Urdu layout (not a multi-letter Roman-to-Urdu word
+#    transliterator). Roman Urdu mode therefore stays on xkb:us::eng, and
+#    Alt+Shift cycles between Latin and Urdu Phonetic input.
 mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
 cat > /etc/dconf/profile/user <<'EOF'
 user-db:user

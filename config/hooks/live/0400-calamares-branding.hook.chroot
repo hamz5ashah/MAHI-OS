@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # ماہی Chroot Hook 0400 — Calamares Installer Branding & Desktop Launcher
+#
+# Verified against Debian 12 (bookworm) calamares-settings-debian:
+#   - Ships /etc/calamares/branding/<component>/branding.desc (discovered dynamically)
+#   - Ships /usr/share/applications/install-debian.desktop (Exec=install-debian)
+#   - Ships /etc/xdg/autostart/calamares-desktop-icon.desktop -> add-calamares-desktop-icon
+#     which copies install-debian.desktop to ~/Desktop and marks it trusted for XFCE.
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -8,13 +14,8 @@ echo "[Hook 0400] Branding the Calamares installer for ماہی..."
 
 MAHI_LOGO="/usr/share/pixmaps/mahi/mahi-logo.png"
 
-# 1. Patch every installed Calamares branding component. The directory name
-#    under /etc/calamares/branding varies by calamares-settings-debian
-#    version (e.g. "debian"), so we discover it instead of guessing, and we
-#    brand every component found so this works regardless of which one
-#    /etc/calamares/settings.conf actually selects. Only keys that already
-#    exist in the shipped branding.desc are patched — nothing is inserted,
-#    and the file's existing indentation style is preserved.
+# 1. Patch every installed Calamares branding component discovered under
+#    /etc/calamares/branding (fail-soft: cosmetic branding must never break builds).
 if [[ -d /etc/calamares/branding ]]; then
     found_any=0
     for dir in /etc/calamares/branding/*/; do
@@ -43,6 +44,7 @@ replacements = {
     "shortVersion": "1.0",
     "versionedName": "ماہی 1.0 (Abyssal Cyan)",
     "shortVersionedName": "ماہی 1.0",
+    "bootloaderEntryName": "Mahi",
     "productLogo": "mahi-logo.png",
     "productIcon": "mahi-logo.png",
 }
@@ -72,17 +74,38 @@ else
     echo "[Hook 0400] /etc/calamares/branding not present — calamares-settings-debian may not be installed; skipping."
 fi
 
-# 2. Make the app-menu entry and the live-desktop shortcut trusted/executable.
-#    XFCE refuses to launch a Desktop-placed .desktop file until it is marked
-#    executable, regardless of archive/permission preservation elsewhere.
-for f in /usr/share/applications/calamares-install-debian.desktop \
-         /home/mahi/Desktop/calamares-install-debian.desktop; do
-    if [[ -f "${f}" ]]; then
-        chmod 0755 "${f}"
-    fi
-done
-if [[ -f /home/mahi/Desktop/calamares-install-debian.desktop ]]; then
-    chown mahi:mahi /home/mahi/Desktop/calamares-install-debian.desktop || true
+# 2. Brand Debian's shipped install-debian.desktop in-place while keeping
+#    Exec=install-debian intact (so /etc/fstab backup, HiDPI scaling, xhost,
+#    and XFCE trust via add-calamares-desktop-icon continue working cleanly).
+INSTALL_DESKTOP="/usr/share/applications/install-debian.desktop"
+if [[ -f "${INSTALL_DESKTOP}" ]]; then
+    python3 - "${INSTALL_DESKTOP}" <<'PYEOF' || echo "[Hook 0400]   warning: failed to brand install-debian.desktop"
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+
+updates = {
+    "Name": "Install ماہی",
+    "GenericName": "System Installer",
+    "Comment": "Install ماہی permanently to this computer's disk (Calamares)",
+    "Icon": "/usr/share/pixmaps/mahi/mahi-logo.png",
+}
+
+for key, value in updates.items():
+    pat = re.compile(r"^" + re.escape(key) + r"=.*$", re.MULTILINE)
+    if pat.search(text):
+        text = pat.sub(f"{key}={value}", text, count=1)
+    else:
+        text = text.rstrip("\n") + f"\n{key}={value}\n"
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+print("[Hook 0400] Branded /usr/share/applications/install-debian.desktop (Exec=install-debian preserved).")
+PYEOF
+    chmod 0755 "${INSTALL_DESKTOP}" || true
 fi
 
 echo "[Hook 0400] Calamares installer branding complete."

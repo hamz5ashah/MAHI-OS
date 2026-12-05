@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی Chroot Hook 0150 — Default-Deny Host Firewall (UFW)
+# Verified against Debian 12 bookworm ufw 0.36.2-1:
+#   - /etc/default/ufw controls DEFAULT_INPUT_POLICY / DEFAULT_OUTPUT_POLICY / DEFAULT_FORWARD_POLICY
+#   - /etc/ufw/ufw.conf (copied from /usr/share/ufw/ufw.conf by ufw.postinst) controls ENABLED=yes|no
+#   - ufw.service applies rules on boot without requiring netfilter access inside the build chroot.
+# ==============================================================================
+set -Eeuo pipefail
+
+echo "[Hook 0150] Configuring default-deny incoming / allow outgoing UFW firewall..."
+
+if ! command -v ufw >/dev/null 2>&1; then
+    echo "[Hook 0150] WARNING: ufw is not installed; skipping firewall setup."
+    exit 0
+fi
+
+if [[ -f /etc/default/ufw ]]; then
+    sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw
+    sed -i 's/^DEFAULT_OUTPUT_POLICY=.*/DEFAULT_OUTPUT_POLICY="ACCEPT"/' /etc/default/ufw
+    sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="DROP"/' /etc/default/ufw
+fi
+
+mkdir -p /etc/ufw
+if [[ ! -f /etc/ufw/ufw.conf && -f /usr/share/ufw/ufw.conf ]]; then
+    cp /usr/share/ufw/ufw.conf /etc/ufw/ufw.conf
+fi
+
+if [[ -f /etc/ufw/ufw.conf ]]; then
+    if grep -q '^ENABLED=' /etc/ufw/ufw.conf; then
+        sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+    else
+        echo 'ENABLED=yes' >> /etc/ufw/ufw.conf
+    fi
+else
+    cat > /etc/ufw/ufw.conf <<'EOF'
+ENABLED=yes
+LOGLEVEL=low
+EOF
+fi
+
+# Apply default policies via ufw CLI when netfilter is reachable, fail-soft in chroot
+ufw --force default deny incoming >/dev/null 2>&1 || true
+ufw --force default allow outgoing >/dev/null 2>&1 || true
+
+systemctl enable ufw.service || true
+
+echo "[Hook 0150] UFW enabled on boot (default deny incoming, allow outgoing)."

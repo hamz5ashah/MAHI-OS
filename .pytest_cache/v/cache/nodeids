@@ -1,0 +1,20 @@
+[
+  "tests/test_mahi_os.py::TestBurpCliHelpers::test_burp_cli_helpers",
+  "tests/test_mahi_os.py::TestHardeningDefaults::test_hook_0010_locks_root_and_avoids_permanent_nopasswd_sudo",
+  "tests/test_mahi_os.py::TestHardeningDefaults::test_sshd_hardening_dropin_and_mahi_ssh_override_order",
+  "tests/test_mahi_os.py::TestHardeningDefaults::test_ufw_firewall_hook_configured_default_deny",
+  "tests/test_mahi_os.py::TestNoAIRegression::test_no_ai_files_or_directories_exist",
+  "tests/test_mahi_os.py::TestNoAIRegression::test_no_ai_packages_in_manifest",
+  "tests/test_mahi_os.py::TestNoAIRegression::test_no_ai_references_in_os_tree",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_all_bash_scripts_parse_cleanly",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_all_json_files_valid",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_all_python_files_compile",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_all_xml_files_valid",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_bookworm_manifest_packages_and_no_duplicates",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_bootloaders_use_live_build_placeholders",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_build_sh_uses_lb_config_usage",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_calamares_dynamic_branding_and_no_duplicate_desktop_files",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_strict_os_branding_without_os_suffix",
+  "tests/test_mahi_os.py::TestTriLingualI18n::test_catalog_key_parity_rtl_and_bookworm_m17n",
+  "tests/test_mahi_os.py::TestTriLingualI18n::test_mahi_lang_desktop_localization_uses_install_debian"
+]

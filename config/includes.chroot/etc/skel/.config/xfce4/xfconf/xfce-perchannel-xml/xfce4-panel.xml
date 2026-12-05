@@ -32,7 +32,7 @@
   <property name="plugins" type="empty">
     <!-- 1: ماہی Whisker Menu -->
     <property name="plugin-1" type="string" value="whiskermenu"/>
-    <!-- 2-7: Quick Launchers (QTerminal, Thunar, Firefox ESR, Wireshark, Burp Pro, ماہی Assistant) -->
+    <!-- 2-7: Quick Launchers (QTerminal, Thunar, Firefox ESR, Wireshark, Burp Pro, Recon Console) -->
     <property name="plugin-2" type="string" value="launcher">
       <property name="items" type="array"><value type="string" value="qterminal.desktop"/></property>
     </property>
@@ -49,7 +49,7 @@
       <property name="items" type="array"><value type="string" value="burpsuite-pro.desktop"/></property>
     </property>
     <property name="plugin-7" type="string" value="launcher">
-      <property name="items" type="array"><value type="string" value="mahi-assistant.desktop"/></property>
+      <property name="items" type="array"><value type="string" value="mahi-recon.desktop"/></property>
     </property>
     <!-- 8: 4-Workspace Pager -->
     <property name="plugin-8" type="string" value="pager">

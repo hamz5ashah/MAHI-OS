@@ -131,7 +131,7 @@ preflight_checks() {
     # Advisory only: if this probe is inconclusive for any reason we warn and
     # continue rather than block a host where the real call would succeed.
     local lb_help
-    lb_help="$(lb config --help 2>&1 || true)"
+    lb_help="$(lb config --usage 2>&1 || true)"
     local lb_missing=()
     for flag in "--bootloaders" "--image-name" "--updates"; do
         if ! grep -q -- "${flag}" <<<"${lb_help}"; then
@@ -156,7 +156,6 @@ preflight_checks() {
     chmod +x "${PROJECT_ROOT}/scripts/"*.sh "${PROJECT_ROOT}/scripts/"*.py 2>/dev/null || true
     chmod +x "${PROJECT_ROOT}/config/hooks/live/"*.hook.chroot 2>/dev/null || true
     chmod +x "${PROJECT_ROOT}/config/includes.chroot/usr/local/bin/"* 2>/dev/null || true
-    chmod +x "${PROJECT_ROOT}/config/includes.chroot/opt/mahi-assistant/"*.py 2>/dev/null || true
     log_ok "Preflight checks and executable permissions verified."
 }
 

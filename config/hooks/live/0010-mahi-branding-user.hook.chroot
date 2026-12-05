@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ماہی Chroot Hook 0010 — System Branding, Default User, Sudo & Base Services
+# ماہی Chroot Hook 0010 — System Branding, Default User, Hardening & Base Services
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -29,12 +29,14 @@ ff02::1         ip6-allnodes
 ff02::2         ip6-allrouters
 EOF
 
-# 2. Create default user 'mahi' (password 'mahi', default shell zsh)
+# 2. Create live user 'mahi' (password 'mahi', default shell zsh) and lock root
+# Note: Calamares (calamares-settings-debian) ships users.conf with setRootPassword: false.
+# Locking root here guarantees no hardcoded root password leaks into live or installed disks.
 if ! id -u mahi >/dev/null 2>&1; then
     useradd -m -s /usr/bin/zsh -c "ماہی" mahi
 fi
 echo "mahi:mahi" | chpasswd
-echo "root:mahi" | chpasswd
+passwd -l root
 
 # Ensure supplementary groups exist and assign user 'mahi'
 for grp in sudo adm dialout cdrom floppy audio dip video plugdev users netdev docker wireshark; do
@@ -43,33 +45,30 @@ for grp in sudo adm dialout cdrom floppy audio dip video plugdev users netdev do
     fi
 done
 
-# 3. Passwordless sudo for mahi
-cat > /etc/sudoers.d/mahi <<'EOF'
-mahi ALL=(ALL:ALL) NOPASSWD: ALL
-EOF
-chmod 0440 /etc/sudoers.d/mahi
+# 3. Sudo policy: do NOT write a permanent NOPASSWD rule under /etc/sudoers.d/mahi.
+# During live boots, Debian's live-config (0040-sudo) automatically grants passwordless
+# sudo in /etc/sudoers.d/live for username=mahi (keeping live session & Calamares smooth).
+# After Calamares installs to disk, live-config is removed so installed accounts require
+# their password for sudo via standard %sudo membership.
+rm -f /etc/sudoers.d/mahi
 
 # 4. Sync /etc/skel into /home/mahi and prepare workspace directories
 cp -a /etc/skel/. /home/mahi/
 mkdir -p /home/mahi/captures \
          /home/mahi/projects \
-         /home/mahi/.config/mahi \
-         /home/mahi/.config/mahi-assistant
+         /home/mahi/.config/mahi
 echo "en" > /home/mahi/.config/mahi/lang
 chown -R mahi:mahi /home/mahi
 
-# 5. Ensure all custom binaries and AI agent files are executable
+# 5. Ensure all custom binaries and i18n catalogs have clean permissions
 chmod 0755 /usr/local/bin/mahi-mode \
            /usr/local/bin/mahi-ssh \
            /usr/local/bin/mahi-lang \
            /usr/local/bin/perf-mode \
            /usr/local/bin/ws-cap \
            /usr/local/bin/burpsuite-pro \
-           /usr/local/bin/burp-cli \
-           /usr/local/bin/mahi-agent \
-           /usr/local/bin/mahi-assistant-gui 2>/dev/null || true
-chmod -R a+rX /opt/mahi-i18n /opt/mahi-assistant 2>/dev/null || true
-chmod 0755 /opt/mahi-assistant/cli.py /opt/mahi-assistant/gui.py 2>/dev/null || true
+           /usr/local/bin/burp-cli 2>/dev/null || true
+chmod -R a+rX /opt/mahi-i18n 2>/dev/null || true
 
 # 6. Configure systemd services (NetworkManager, zram, earlyoom; SSH opt-in disabled by default)
 systemctl enable NetworkManager.service || true
@@ -85,4 +84,4 @@ if [[ -f /usr/share/pixmaps/mahi/mahi-logo.png ]]; then
     chown mahi:mahi /home/mahi/.face
 fi
 
-echo "[Hook 0010] ماہی branding, user 'mahi', and services configured."
+echo "[Hook 0010] ماہی branding, user 'mahi' (root locked, live-only sudo), and services configured."

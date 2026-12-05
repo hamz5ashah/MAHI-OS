@@ -68,10 +68,6 @@
       {
         "name": "Burp Pro REST API (127.0.0.1:1337)",
         "url": "http://127.0.0.1:1337/v0.1/"
-      },
-      {
-        "name": "Local Ollama API (127.0.0.1:11434)",
-        "url": "http://127.0.0.1:11434/api/tags"
       }
     ],
     "ExtensionSettings": {

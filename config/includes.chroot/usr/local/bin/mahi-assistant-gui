@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# ماہی Autonomous Tri-Lingual AI Agent (XFCE Desktop GUI Overlay Launcher)
-if [[ -z "${DISPLAY:-}" ]]; then
-    echo "[ماہی Assistant] Pure CLI mode detected (no DISPLAY). Falling back to CLI 'mahi-agent'..."
-    exec python3 /opt/mahi-assistant/cli.py "$@"
-fi
-exec python3 /opt/mahi-assistant/gui.py "$@"

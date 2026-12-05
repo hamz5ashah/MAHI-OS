@@ -61,7 +61,7 @@ switch_to_cli() {
     echo -e "${CYAN}[ماہی] Gracefully stopping LightDM/XFCE and switching to Pure CLI (multi-user.target)...${RESET}"
     systemctl stop lightdm.service 2>/dev/null || true
     systemctl isolate multi-user.target
-    # Drop page caches optionally to maximize free RAM for heavy pentesting / Ollama
+    # Drop page caches optionally to maximize free RAM for heavy security workloads
     sync
     echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
     echo -e "${GREEN}[ماہی] Pure CLI mode active. Run 'mahi-mode gui' or 'startx' to return to XFCE4.${RESET}"

@@ -57,7 +57,7 @@ jobs:
                 mtools dosfstools ffmpeg imagemagick \
                 python3 python3-pil ca-certificates gnupg cpio gzip xz-utils
               dpkg -s live-build | grep -E "^(Package|Version):"
-              ./build.sh
+              bash ./build.sh
               ls -lh /work/binary/live/initrd.img-* /work/mahi.iso /work/mahi.iso.sha256
               cat /work/mahi.iso.sha256
             ' || BUILD_STATUS=$?
@@ -97,13 +97,13 @@ jobs:
           echo "================================================================"
 
           echo "--- Running Legacy BIOS (SeaBIOS) ISO smoke test ---"
-          ./scripts/smoke-test-iso.sh \
+         bash ./scripts/smoke-test-iso.sh \
             --iso ./mahi.iso \
             --timeout "${SMOKE_TIMEOUT}" \
             --log logs/smoke-test-bios.log
 
           echo "--- Running UEFI (OVMF) ISO smoke test ---"
-          ./scripts/smoke-test-iso.sh \
+         bash ./scripts/smoke-test-iso.sh \
             --iso ./mahi.iso \
             --uefi \
             --timeout "${SMOKE_TIMEOUT}" \

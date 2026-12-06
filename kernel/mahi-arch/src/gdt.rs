@@ -87,6 +87,18 @@ impl Tss64 {
         }
     }
 
+    /// Set the Ring-0 privilege-level stack pointer (`TSS.RSP0`, Intel SDM Vol. 3A §8.7 Fig. 8-11).
+    ///
+    /// Hardware loads `RSP0` automatically whenever an interrupt or exception transitions from
+    /// CPL=3 (user mode) to CPL=0 (kernel mode). Must be non-zero and 16-byte aligned.
+    pub fn set_rsp0(&mut self, stack_top: u64) -> bool {
+        if stack_top == 0 || (stack_top & 0xF) != 0 {
+            return false;
+        }
+        self.rsp[0] = stack_top;
+        true
+    }
+
     /// Set the top-of-stack address for a 1-based IST entry (`1..=7`).
     ///
     /// Intel SDM Vol. 3A Section 6.14.5 requires IST stacks to be 16-byte aligned.
@@ -215,6 +227,13 @@ mod tests {
         assert!(tss.set_ist(1, 0xFFFF_8000_0010_0000));
         let ist1 = { tss.ist[0] };
         assert_eq!(ist1, 0xFFFF_8000_0010_0000);
+
+        // RSP0 rejects null and unaligned stacks, accepts 16-byte aligned stack.
+        assert!(!tss.set_rsp0(0));
+        assert!(!tss.set_rsp0(0xFFFF_9000_0001_0008));
+        assert!(tss.set_rsp0(0xFFFF_9000_0001_1000));
+        let rsp0 = { tss.rsp[0] };
+        assert_eq!(rsp0, 0xFFFF_9000_0001_1000);
     }
 
     #[test]

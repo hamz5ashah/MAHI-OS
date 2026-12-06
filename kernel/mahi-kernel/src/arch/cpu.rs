@@ -28,6 +28,7 @@ pub fn disable_interrupts() {
 /// Caller must ensure IDT handlers, PIC/APIC routing, and stack state are initialized.
 #[inline]
 pub unsafe fn enable_interrupts() {
+    // SAFETY: Caller guarantees IDT, PIC/APIC, and stack state are ready for IRQs.
     unsafe {
         asm!("sti", options(nomem, nostack));
     }
@@ -86,6 +87,8 @@ pub unsafe fn pivot_to_guarded_stack(
     arg: u64,
 ) -> ! {
     let aligned_top = new_stack_top & !0xFu64;
+    // SAFETY: Caller guarantees `aligned_top` is a valid mapped Ring-0 stack top and IF=0;
+    // `call` pushes 8B return addr onto 16B-aligned RSP so `entry` observes SysV64 RSP%16==8.
     unsafe {
         asm!(
             "mov rsp, {top}",
@@ -196,6 +199,7 @@ pub fn read_cr0() -> u64 {
 /// Caller must only set architecturally valid CR0 bits compatible with long mode.
 #[inline]
 pub unsafe fn write_cr0(val: u64) {
+    // SAFETY: Caller guarantees `val` preserves valid long-mode CR0 bits.
     unsafe {
         asm!("mov cr0, {}", in(reg) val, options(nomem, nostack, preserves_flags));
     }
@@ -230,6 +234,7 @@ pub fn read_cr3() -> u64 {
 #[inline]
 pub unsafe fn write_cr3(pml4_phys: u64) {
     debug_assert_eq!(pml4_phys & 0xFFF, 0);
+    // SAFETY: Caller guarantees `pml4_phys` maps active kernel code, stacks, and descriptor tables.
     unsafe {
         asm!("mov cr3, {}", in(reg) pml4_phys, options(nostack, preserves_flags));
     }
@@ -269,6 +274,7 @@ pub fn read_cr4() -> u64 {
 /// Caller must ensure every enabled CR4 feature bit is supported by CPUID.
 #[inline]
 pub unsafe fn write_cr4(val: u64) {
+    // SAFETY: Caller guarantees every set bit in `val` is supported by CPUID.
     unsafe {
         asm!("mov cr4, {}", in(reg) val, options(nomem, nostack, preserves_flags));
     }
@@ -282,6 +288,7 @@ pub unsafe fn write_cr4(val: u64) {
 pub unsafe fn read_msr(msr: u32) -> u64 {
     let lo: u32;
     let hi: u32;
+    // SAFETY: Caller guarantees `msr` is a valid architectural MSR on this CPU.
     unsafe {
         asm!(
             "rdmsr",
@@ -302,6 +309,7 @@ pub unsafe fn read_msr(msr: u32) -> u64 {
 pub unsafe fn write_msr(msr: u32, val: u64) {
     let lo = val as u32;
     let hi = (val >> 32) as u32;
+    // SAFETY: Caller guarantees `msr` and `val` are architecturally valid.
     unsafe {
         asm!(
             "wrmsr",

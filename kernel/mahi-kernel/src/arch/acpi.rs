@@ -49,6 +49,7 @@ pub fn discover_madt(rsdp_phys: Option<u64>) -> Result<(RsdpInfo, MadtInfo), Acp
     // SAFETY: `root_addr` came from checksum-validated RSDP.
     let root_hdr_bytes = unsafe { read_phys_bytes(root_addr, SDT_HEADER_LEN)? };
     let root_hdr = SdtHeader::parse_prefix(root_hdr_bytes).map_err(AcpiDiscoveryError::ParseError)?;
+    // SAFETY: `root_hdr.length` came from a valid SDT header and is bounds-checked (`<= 1 MiB`) in `read_phys_bytes`.
     let root_bytes = unsafe { read_phys_bytes(root_addr, root_hdr.length as usize)? };
 
     let (_hdr, entries) = RootSdtIter::parse(root_bytes).map_err(AcpiDiscoveryError::ParseError)?;
@@ -63,6 +64,7 @@ pub fn discover_madt(rsdp_phys: Option<u64>) -> Result<(RsdpInfo, MadtInfo), Acp
             Err(_) => continue,
         };
         if hdr.signature == SIG_MADT {
+            // SAFETY: `hdr.length` came from a valid MADT header and is bounds-checked (`<= 1 MiB`) in `read_phys_bytes`.
             let madt_bytes = unsafe { read_phys_bytes(table_phys, hdr.length as usize)? };
             let madt = MadtInfo::parse(madt_bytes).map_err(AcpiDiscoveryError::ParseError)?;
             return Ok((rsdp, madt));

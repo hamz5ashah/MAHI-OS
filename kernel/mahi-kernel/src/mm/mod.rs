@@ -15,12 +15,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
+use mahi_arch::elf::{parse_elf64_exec, ElfError};
 use mahi_arch::frame::{BitmapFrameAllocator, FrameStats, PhysFrame, PAGE_SIZE};
 use mahi_arch::paging::{
-    map_guarded_region, map_or_update_4k, translate_4k, GuardedRegion, PageFaultError,
-    PagePermissions, PageTable, PageTableMemory, PagingError,
+    clone_kernel_pml4_entries, map_4k, map_guarded_region, map_or_update_4k, translate_4k,
+    GuardedRegion, PageFaultError, PagePermissions, PageTable, PageTableMemory, PagingError,
 };
 use mahi_arch::pe::{parse_pe32_plus_headers, PeError};
+use mahi_arch::syscall::{USER_STACK_GUARDED_BASE, USER_STACK_PAGES};
 use mahi_arch::uefi_abi::{MemoryMapIter, MemoryType};
 
 use crate::arch::{cpu, interrupts};
@@ -43,7 +45,7 @@ const MAX_IDENTITY_DESCRIPTOR_BYTES: u64 = 16 * 1024 * 1024;
 /// Upper physical address bound for Stage 2 identity mapping (matches 1 GiB frame tracker).
 const MAX_IDENTITY_PHYS_ADDR: u64 = (FRAME_BITMAP_WORDS as u64) * 64 * PAGE_SIZE;
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Base virtual address for dynamically allocated guarded kernel worker thread stacks.
 /// Each slot reserves 128 KiB (4 KiB lower guard + usable pages + 4 KiB upper guard + slack).
@@ -52,14 +54,33 @@ const THREAD_STACK_SLOT_STRIDE: u64 = 128 * 1024;
 
 static ACTIVE_PML4_PHYS: AtomicU64 = AtomicU64::new(0);
 static NEXT_THREAD_STACK_VA: AtomicU64 = AtomicU64::new(THREAD_STACK_POOL_BASE);
+static FRAME_LOCK: AtomicBool = AtomicBool::new(false);
 
 struct BootFrameCell(UnsafeCell<BitmapFrameAllocator<FRAME_BITMAP_WORDS>>);
 
-// SAFETY: Accessed strictly on the BSP with interrupts disabled (`without_interrupts` / Stage 2 IF=0).
+// SAFETY: Access is serialized by `FRAME_LOCK` inside `cpu::without_interrupts`.
 unsafe impl Sync for BootFrameCell {}
 
 static FRAME_ALLOCATOR: BootFrameCell =
     BootFrameCell(UnsafeCell::new(BitmapFrameAllocator::new_empty()));
+
+#[inline]
+fn with_frame_allocator<R>(
+    f: impl FnOnce(&mut BitmapFrameAllocator<FRAME_BITMAP_WORDS>) -> R,
+) -> R {
+    cpu::without_interrupts(|| {
+        while FRAME_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        // SAFETY: Exclusive mutable access serialized by `FRAME_LOCK` with local IRQs disabled.
+        let out = f(unsafe { &mut *FRAME_ALLOCATOR.0.get() });
+        FRAME_LOCK.store(false, Ordering::Release);
+        out
+    })
+}
 
 /// Identity-mapped physical memory adapter implementing `mahi_arch::paging::PageTableMemory`.
 struct IdentityPageTableMemory<'a> {
@@ -451,9 +472,7 @@ pub fn map_identity_mmio_page(phys_addr: u64) -> Result<(), PagingError> {
     let target_frame = PhysFrame::from_start_address(page_phys)
         .map_err(|_| PagingError::MisalignedAddress(page_phys))?;
 
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
-        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+    with_frame_allocator(|frames| {
         let mut pt_mem = IdentityPageTableMemory { frames };
         map_or_update_4k(
             &mut pt_mem,
@@ -482,9 +501,7 @@ pub fn ensure_identity_ro_mapped(phys_addr: u64, len: usize) -> Result<(), Pagin
     let start = phys_addr & !(PAGE_SIZE - 1);
     let end = (phys_addr.saturating_add(len as u64) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
 
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
-        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+    with_frame_allocator(|frames| {
         let mut pt_mem = IdentityPageTableMemory { frames };
         let mut addr = start;
         while addr < end {
@@ -520,9 +537,7 @@ pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, 
         .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
     let base_va = NEXT_THREAD_STACK_VA.fetch_add(THREAD_STACK_SLOT_STRIDE, Ordering::AcqRel);
 
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
-        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+    with_frame_allocator(|frames| {
         let mut pt_mem = IdentityPageTableMemory { frames };
         let region = map_guarded_region(
             &mut pt_mem,
@@ -539,5 +554,129 @@ pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, 
             va += PAGE_SIZE;
         }
         Ok(region)
+    })
+}
+
+/// Return the physical base address of the kernel's root `PML4` table (`CR3`).
+#[inline]
+pub fn kernel_pml4_phys() -> u64 {
+    ACTIVE_PML4_PHYS.load(Ordering::Acquire)
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum UserLoadError {
+    #[allow(dead_code)]
+    Elf(ElfError),
+    #[allow(dead_code)]
+    Paging(PagingError),
+    OutOfFrames,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct LoadedUserImage {
+    pub pml4_phys: u64,
+    pub entry_point: u64,
+    pub user_stack_top: u64,
+    #[allow(dead_code)]
+    pub segment_count: usize,
+}
+
+/// Create a fresh per-process 4-level page table (`CR3`) sharing only supervisor-only kernel
+/// mappings (`PML4[0]` + `PML4[256..512]`), validate and load a static ELF64 `ET_EXEC` binary
+/// into private user pages (`U/S = 1`, strict W^X, NX on data/rodata), and map a guarded user stack.
+pub fn load_user_elf64_image(elf_bytes: &[u8]) -> Result<LoadedUserImage, UserLoadError> {
+    let parsed = parse_elf64_exec(elf_bytes).map_err(UserLoadError::Elf)?;
+    let kernel_pml4_addr = kernel_pml4_phys();
+    if kernel_pml4_addr == 0 {
+        return Err(UserLoadError::Paging(PagingError::NotMapped(0)));
+    }
+    let kernel_pml4 = PhysFrame::from_start_address(kernel_pml4_addr)
+        .map_err(|_| UserLoadError::Paging(PagingError::MisalignedAddress(kernel_pml4_addr)))?;
+
+    with_frame_allocator(|frames| {
+        let mut pt_mem = IdentityPageTableMemory { frames };
+        let user_pml4 = pt_mem
+            .alloc_zeroed_table()
+            .ok_or(UserLoadError::OutOfFrames)?;
+
+        // Copy supervisor-only kernel PML4 entries (`PML4[0]` and `PML4[256..512]`);
+        // private user slots `PML4[1..256]` remain empty for this process only.
+        {
+            // SAFETY: `kernel_pml4` and `user_pml4` are distinct 4 KiB-aligned identity-mapped tables.
+            let src_ref = unsafe { &*(kernel_pml4.start_address() as *const PageTable) };
+            let dst_mut = unsafe { &mut *(user_pml4.start_address() as *mut PageTable) };
+            clone_kernel_pml4_entries(src_ref, dst_mut);
+        }
+
+        // Load every validated `PT_LOAD` segment into freshly zeroed physical frames, copy file
+        // bytes through the kernel's identity mapping, then map with strict user W^X permissions.
+        for seg in parsed.segments() {
+            let mut page_va = seg.page_start;
+            while page_va < seg.page_end {
+                let frame = pt_mem
+                    .frames
+                    .allocate_frame()
+                    .ok_or(UserLoadError::OutOfFrames)?;
+
+                // SAFETY: `frame` is freshly allocated, exclusively owned, 4 KiB-aligned, and
+                // identity-mapped RW+NX in kernel PML4[0]. Zero full page first (handles `.bss`
+                // and prevents kernel memory leaks to Ring 3!).
+                unsafe {
+                    core::ptr::write_bytes(frame.start_address() as *mut u8, 0, PAGE_SIZE as usize);
+                }
+
+                // Compute byte overlap between this 4 KiB page and the initialized file payload.
+                let seg_file_start = seg.vaddr;
+                let seg_file_end = seg.vaddr + seg.file_size as u64;
+                let page_end_va = page_va + PAGE_SIZE;
+
+                let copy_start = page_va.max(seg_file_start);
+                let copy_end = page_end_va.min(seg_file_end);
+                if copy_start < copy_end {
+                    let dst_off = (copy_start - page_va) as usize;
+                    let src_off = seg.file_offset + (copy_start - seg_file_start) as usize;
+                    let count = (copy_end - copy_start) as usize;
+                    let src_slice = &elf_bytes[src_off..src_off + count];
+                    // SAFETY: `dst_off + count <= PAGE_SIZE` inside freshly owned `frame`.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            src_slice.as_ptr(),
+                            (frame.start_address() as *mut u8).add(dst_off),
+                            count,
+                        );
+                    }
+                }
+
+                map_4k(&mut pt_mem, user_pml4, page_va, frame, seg.permissions)
+                    .map_err(UserLoadError::Paging)?;
+                page_va += PAGE_SIZE;
+            }
+        }
+
+        // Map a guarded 16 KiB user stack (`UserData`: RW+NX+U/S) flanked by unmapped guard pages.
+        let user_stack = map_guarded_region(
+            &mut pt_mem,
+            user_pml4,
+            USER_STACK_GUARDED_BASE,
+            USER_STACK_PAGES,
+            PagePermissions::UserData,
+            true,
+            |m| {
+                let frame = m.frames.allocate_frame()?;
+                // SAFETY: Zero newly allocated user stack page so no stale kernel data leaks to Ring 3.
+                unsafe {
+                    core::ptr::write_bytes(frame.start_address() as *mut u8, 0, PAGE_SIZE as usize);
+                }
+                Some(frame)
+            },
+        )
+        .map_err(UserLoadError::Paging)?;
+
+        Ok(LoadedUserImage {
+            pml4_phys: user_pml4.start_address(),
+            entry_point: parsed.entry_point,
+            user_stack_top: user_stack.usable_end_va & !0xFu64,
+            segment_count: parsed.segment_count,
+        })
     })
 }

@@ -71,7 +71,14 @@ impl KernelGlobalAllocator {
     }
 }
 
+// SAFETY: `KernelGlobalAllocator` serializes all free-list mutations with an IRQ-safe spinlock
+// over a uniquely owned RW+NX virtual arena, honoring `GlobalAlloc` alignment and non-overlap rules.
 unsafe impl GlobalAlloc for KernelGlobalAllocator {
+    /// Allocate a non-overlapping block satisfying `layout` from the guarded kernel heap.
+    ///
+    /// # Safety
+    /// Follows `core::alloc::GlobalAlloc::alloc` contract (caller passes valid non-zero `layout`
+    /// or tolerates a dangling aligned pointer for zero-sized layouts).
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.size() == 0 {
             return layout.align() as *mut u8;
@@ -87,6 +94,11 @@ unsafe impl GlobalAlloc for KernelGlobalAllocator {
         })
     }
 
+    /// Return a previously allocated block to the guarded kernel heap free list.
+    ///
+    /// # Safety
+    /// Follows `core::alloc::GlobalAlloc::dealloc` contract: `ptr` must have been returned by
+    /// `alloc` with the same `layout` and not yet deallocated.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if layout.size() == 0 || ptr.is_null() {
             return;

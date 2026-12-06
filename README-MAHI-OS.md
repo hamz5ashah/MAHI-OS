@@ -12,7 +12,7 @@ A Debian 12 (`bookworm`) x86_64 live-build security Linux OS with **dual GUI (XF
 sudo apt-get update && sudo apt-get install -y \
   live-build debootstrap squashfs-tools xorriso isolinux syslinux-common \
   grub-pc-bin grub-efi-amd64-bin mtools dosfstools \
-  ffmpeg pngquant python3 python3-pil \
+  ffmpeg python3 python3-pil \
   qemu-system-x86 qemu-utils ovmf
 ```
 
@@ -51,7 +51,7 @@ Every build step logs both to the live terminal and to `logs/`:
 - `logs/latest.log` — Symlink to the full master build log (`logs/build-YYYYMMDD-HHMMSS.log`)
 - `logs/step-01-preflight-*.log` — Host tool & disk checks
 - `logs/step-02-assets-*.log` — Brand asset staging & fallback checks
-- `logs/step-03-plymouth-video-*.log` — `ffmpeg` frame extraction & `pngquant` optimization
+- `logs/step-03-plymouth-video-*.log` — `ffmpeg` frame extraction & 128-color indexed-palette quantization (default `640x360 @ 12 FPS`, `<= 10 MiB` initrd budget; override via `PLYMOUTH_WIDTH`/`PLYMOUTH_HEIGHT`/`PLYMOUTH_FPS`/`PLYMOUTH_COLORS`)
 - `logs/step-04-lb-config-*.log` — Debian `live-build` configuration
 - `logs/step-05-lb-build-*.log` — Full bootstrap, package install, chroot hooks, squashfs, and ISO creation
 - `logs/build-summary.txt` — Final ISO path, size, and SHA256 checksum

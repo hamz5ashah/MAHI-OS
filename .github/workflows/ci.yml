@@ -1,0 +1,93 @@
+name: Mahi OS CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Repository & Package Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pytest
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-pytest
+
+      - name: Run Mahi OS pytest suite
+        run: python3 -m pytest tests -v -s
+
+      - name: Verify Debian 12 (bookworm) package manifest
+        run: python3 scripts/verify-bookworm-packages.py
+
+  kernel:
+    name: Kernel Unit Tests & QEMU/OVMF Boot
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install QEMU, OVMF, and FAT tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf mtools dosfstools
+
+      - name: Configure Rust toolchain (x86_64-unknown-uefi)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustc,cargo,rust-std
+          rustup default stable
+          rustup target add x86_64-unknown-uefi
+          rustc --version
+          cargo --version
+
+      - name: Run mahi-arch host unit tests
+        run: cargo test --manifest-path kernel/Cargo.toml -p mahi-arch
+
+      - name: Build mahi-kernel release with warnings denied
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo build --manifest-path kernel/Cargo.toml \
+            -p mahi-kernel \
+            --target x86_64-unknown-uefi \
+            --release
+
+      - name: Boot mahi-kernel in QEMU/OVMF and verify serial markers
+        run: make -C kernel check
+
+  shell:
+    name: Shell & Python Syntax Checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Validate Bash scripts and live-build hooks (bash -n)
+        run: |
+          set -euo pipefail
+          for f in build.sh run-qemu.sh scripts/*.sh config/hooks/live/*; do
+            echo "[bash -n] $f"
+            bash -n "$f"
+          done
+
+      - name: Byte-compile all Python files (py_compile)
+        run: |
+          set -euo pipefail
+          mapfile -t py_files < <(find . -type f -name '*.py' \
+            -not -path './.git/*' \
+            -not -path './node_modules/*' \
+            -not -path './kernel/target/*' \
+            | sort)
+          printf '[py_compile] %s\n' "${py_files[@]}"
+          python3 -m py_compile "${py_files[@]}"

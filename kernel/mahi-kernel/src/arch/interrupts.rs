@@ -14,7 +14,7 @@ use mahi_arch::idt::{exception_name, GateType, IdtTable};
 use mahi_arch::paging::PageFaultError;
 
 use crate::arch::{apic, cpu, qemu_exit};
-use crate::{sched, serial_println};
+use crate::{sched, serial_println, user};
 
 /// Single-threaded boot-time static cell initialized once on the BSP with interrupts disabled.
 #[repr(transparent)]
@@ -233,12 +233,19 @@ extern "C" {
 }
 
 /// Rust exception & IRQ dispatcher invoked by `mahi_common_isr_stub`.
+/// Takes raw `*mut ExceptionFrame` to avoid `&mut` aliasing hazards across stack switches.
 /// Returns the saved `ExceptionFrame` stack pointer (`RSP`) to restore on `iretq`.
-extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) -> u64 {
-    let frame_rsp = frame as *mut ExceptionFrame as u64;
+extern "sysv64" fn mahi_exception_dispatch(frame_ptr: *mut ExceptionFrame) -> u64 {
+    let frame_rsp = frame_ptr as u64;
+    // SAFETY: `mahi_common_isr_stub` pushed a complete, 16-byte-aligned `ExceptionFrame` on the
+    // current kernel stack with `IF = 0` (Interrupt Gate).
+    let frame = unsafe { &mut *frame_ptr };
     let vector = frame.vector as u8;
 
-    // Stage 3: LAPIC Periodic Timer IRQ (0x20) — acknowledge EOI before switching stacks!
+    // Stage 3: LAPIC Periodic Timer IRQ (0x20).
+    // EOI ordering invariant: vector 0x20 is an Interrupt Gate (`IF = 0`), so no nested timer IRQ
+    // can preempt `sched::on_timer_irq` after EOI; EOI MUST precede the stack switch so that
+    // switching into a freshly spawned thread clears the LAPIC ISR bit before `iretq` sets `IF=1`.
     if vector == apic_vec::LAPIC_TIMER {
         apic::lapic_eoi();
         return sched::on_timer_irq(frame_rsp);
@@ -271,6 +278,12 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) -> u64 {
         return frame_rsp;
     }
 
+    // Stage 4: Audited `copy_from_user` / `copy_to_user` hardware `#PF` recovery (re-arms CLAC).
+    if vector == 14 && user::try_recover_uaccess_fault(frame) {
+        return frame_rsp;
+    }
+
+    // Stage 2 / Stage 4: Controlled single-shot kernel `#PF` probe (guard page, RO write, SMAP test).
     if vector == 14 && PF_PROBE_ARMED.load(Ordering::Acquire) {
         let cr2 = cpu::read_cr2();
         let expected = PF_PROBE_EXPECTED_CR2.load(Ordering::Acquire);
@@ -283,6 +296,13 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) -> u64 {
             frame.rip = recover;
             return frame_rsp;
         }
+    }
+
+    // Stage 4: Fault originating in Ring 3 (`(CS & 3) == 3`) kills the user process cleanly
+    // instead of crashing the kernel.
+    if (frame.cs & 0x3) == 3 && user::is_user_process_active() {
+        let cr2 = if vector == 14 { cpu::read_cr2() } else { 0 };
+        user::kill_faulting_user_process(vector, frame.error_code, cr2, frame.rip);
     }
 
     serial_println!();
@@ -420,6 +440,17 @@ pub fn init_tables() {
     }
 }
 
+/// Update `TSS.RSP0` with the active user thread's 16-byte-aligned Ring-0 kernel stack top
+/// (Intel SDM Vol. 3A §8.7 Fig. 8-11). Hardware loads `RSP0` automatically on Ring 3 -> Ring 0
+/// interrupt/exception entry.
+pub fn set_tss_rsp0(stack_top: u64) -> bool {
+    cpu::without_interrupts(|| {
+        // SAFETY: Single-core BSP with `IF = 0`; `TSS` is `'static` and loaded via `LTR`.
+        let tss = unsafe { &mut *TSS.get() };
+        tss.set_rsp0(stack_top)
+    })
+}
+
 /// Run a live `int3` (#BP) round-trip test proving our IDT catches and returns cleanly.
 pub fn run_idt_selftest() -> bool {
     let before = BREAKPOINT_HITS.load(Ordering::Acquire);
@@ -436,13 +467,15 @@ pub fn run_idt_selftest() -> bool {
 ///
 /// # Safety
 /// Must only be called in single-core Ring 0 after `init_tables()` on an intentionally
-/// unmapped guard page (if mapped, the read simply succeeds and returns `None`).
+/// unmapped guard page or SMAP-protected user page.
 pub unsafe fn probe_expected_page_fault_read(addr: u64) -> Option<(u64, u64)> {
     PF_PROBE_CAUGHT.store(false, Ordering::Release);
     PF_PROBE_EXPECTED_CR2.store(addr, Ordering::Release);
     PF_PROBE_ACTUAL_CR2.store(0, Ordering::Release);
     PF_PROBE_ERROR_CODE.store(0, Ordering::Release);
 
+    // SAFETY: Caller guarantees single-core Ring 0 with IDT vector 14 loaded; `PF_PROBE_ARMED`
+    // redirects `#PF` at `CR2 == addr` cleanly to label `2:`.
     unsafe {
         asm!(
             "lea {rec}, [rip + 2f]",
@@ -482,6 +515,7 @@ pub unsafe fn probe_expected_page_fault_write(addr: u64) -> Option<(u64, u64)> {
     PF_PROBE_ACTUAL_CR2.store(0, Ordering::Release);
     PF_PROBE_ERROR_CODE.store(0, Ordering::Release);
 
+    // SAFETY: Caller guarantees `addr` is mapped read-only with `CR0.WP = 1` and IDT vector 14 loaded.
     unsafe {
         asm!(
             "lea {rec}, [rip + 2f]",

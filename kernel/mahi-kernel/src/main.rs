@@ -14,6 +14,7 @@ mod arch;
 mod boot;
 mod mm;
 mod sched;
+mod user;
 
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
@@ -326,7 +327,15 @@ extern "sysv64" fn stage3_on_guarded_stack(_arg: u64) -> ! {
         sched::ticks()
     );
 
-    // Clean shutdown after all Stage 1–3 self-tests passed.
+    // Stage 4: Ring 3 user mode, per-process CR3, static ELF64 loader, SYSCALL/SYSRET,
+    // audited SMAP-safe copy_from_user/copy_to_user, user fault isolation, and syscall validation.
+    cpu::disable_interrupts();
+    if let Err(msg) = user::run_stage4_selftests() {
+        serial_println!("[mahi] ERROR: Stage 4 user-mode selftest failed: {}", msg);
+        qemu_exit::exit_failure();
+    }
+
+    // Clean shutdown after all Stage 1–4 self-tests passed.
     cpu::disable_interrupts();
     serial_println!("Mahi kernel up");
     qemu_exit::exit_success()

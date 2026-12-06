@@ -8,6 +8,7 @@
 
 pub mod acpi;
 pub mod apic;
+pub mod elf;
 pub mod frame;
 pub mod gdt;
 pub mod heap;
@@ -17,4 +18,5 @@ pub mod pe;
 pub mod sched;
 pub mod security;
 pub mod serial_regs;
+pub mod syscall;
 pub mod uefi_abi;

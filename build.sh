@@ -115,12 +115,8 @@ preflight_checks() {
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_err "Missing required host build packages for commands: ${missing[*]}"
         echo "Install them on Debian 12/13 (or a Debian WSL2 distro) with:"
-        echo "  sudo apt-get update && sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin mtools dosfstools ffmpeg pngquant python3 python3-pil"
+        echo "  sudo apt-get update && sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin mtools dosfstools ffmpeg python3 python3-pil"
         exit 1
-    fi
-
-    if ! command -v pngquant >/dev/null 2>&1; then
-        log_warn "pngquant not found — Plymouth frames will remain uncompressed PNGs (install pngquant to reduce initramfs size)."
     fi
 
     # Sanity-check that this host's live-build actually understands the lb

@@ -36,6 +36,12 @@ REQUIRED_MARKERS = [
     "[mahi] Stage 3 timer: PIT-calibrated LAPIC periodic IRQ verified",
     "[mahi] Stage 3 cooperative threads verified",
     "[mahi] Stage 3 preemptive round-robin verified",
+    "[mahi] Stage 4 SYSCALL/SYSRET active",
+    "[mahi] Stage 4 SMAP violation caught",
+    "[mahi-user] Hello from Ring 3 via SYSCALL!",
+    "[mahi] Stage 4 Ring 3 sys_write+sys_exit verified",
+    "[mahi] Stage 4 Ring 3 null-deref killed without crashing kernel",
+    "[mahi] Stage 4 bad-pointer syscalls rejected with error codes",
     "Mahi kernel up",
 ]
 
@@ -155,7 +161,7 @@ def main() -> int:
             print(f"[FAIL] {msg}", file=sys.stderr)
         return 1
 
-    print(f"[PASS] Mahi Kernel Stages 1-3 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
+    print(f"[PASS] Mahi Kernel Stages 1-4 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
     return 0
 
 

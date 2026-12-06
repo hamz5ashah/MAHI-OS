@@ -54,9 +54,21 @@ pub enum PagePermissions {
     KernelData,
     /// Supervisor Read + Write, Uncacheable MMIO, Non-Executable (`P | RW | PWT | PCD | XD`).
     KernelMmio,
+    /// User (Ring 3) Read + Execute (`P | !RW | US | !XD`).
+    UserCode,
+    /// User (Ring 3) Read-Only, Non-Executable (`P | !RW | US | XD`).
+    UserRoData,
+    /// User (Ring 3) Read + Write, Non-Executable (`P | RW | US | XD`).
+    UserData,
 }
 
 impl PagePermissions {
+    /// Returns true if this permission preset grants Ring-3 (`U/S = 1`) access.
+    #[inline]
+    pub const fn is_user(self) -> bool {
+        matches!(self, Self::UserCode | Self::UserRoData | Self::UserData)
+    }
+
     /// Convert a W^X permission preset into raw Intel SDM Table 4-19 PTE flag bits.
     #[inline]
     pub const fn to_pte_flags(self) -> u64 {
@@ -71,6 +83,9 @@ impl PagePermissions {
                     | flags::CACHE_DISABLE
                     | flags::NO_EXECUTE
             }
+            Self::UserCode => flags::PRESENT | flags::USER,
+            Self::UserRoData => flags::PRESENT | flags::USER | flags::NO_EXECUTE,
+            Self::UserData => flags::PRESENT | flags::WRITABLE | flags::USER | flags::NO_EXECUTE,
         }
     }
 
@@ -118,6 +133,8 @@ pub enum PagingError {
     NotMapped(u64),
     /// Physical frame allocator ran out of frames for intermediate page tables.
     OutOfFrames,
+    /// Attempted to map a Ring-3 (`U/S = 1`) page through a supervisor-only intermediate table.
+    UserMappingInKernelTable(u64),
 }
 
 /// Check whether `va` is a valid 48-bit canonical linear address (Intel SDM Vol. 3A §4.5).
@@ -305,10 +322,11 @@ pub fn map_4k<M: PageTableMemory>(
     }
     let idx = VirtIndices::from_virt(va)?;
     let leaf = PageTableEntry::new_leaf_4k(phys_frame, perms)?;
+    let user = perms.is_user();
 
-    let pdpt_frame = ensure_next_table(mem, pml4_frame, idx.pml4, false, va)?;
-    let pd_frame = ensure_next_table(mem, pdpt_frame, idx.pdpt, false, va)?;
-    let pt_frame = ensure_next_table(mem, pd_frame, idx.pd, false, va)?;
+    let pdpt_frame = ensure_next_table(mem, pml4_frame, idx.pml4, user, va)?;
+    let pd_frame = ensure_next_table(mem, pdpt_frame, idx.pdpt, user, va)?;
+    let pt_frame = ensure_next_table(mem, pd_frame, idx.pd, user, va)?;
 
     let pt = mem.table_mut(pt_frame);
     if pt.entries[idx.pt].is_present() {
@@ -331,10 +349,11 @@ pub fn map_or_update_4k<M: PageTableMemory>(
     }
     let idx = VirtIndices::from_virt(va)?;
     let leaf = PageTableEntry::new_leaf_4k(phys_frame, perms)?;
+    let user = perms.is_user();
 
-    let pdpt_frame = ensure_next_table(mem, pml4_frame, idx.pml4, false, va)?;
-    let pd_frame = ensure_next_table(mem, pdpt_frame, idx.pdpt, false, va)?;
-    let pt_frame = ensure_next_table(mem, pd_frame, idx.pd, false, va)?;
+    let pdpt_frame = ensure_next_table(mem, pml4_frame, idx.pml4, user, va)?;
+    let pd_frame = ensure_next_table(mem, pdpt_frame, idx.pdpt, user, va)?;
+    let pt_frame = ensure_next_table(mem, pd_frame, idx.pd, user, va)?;
 
     mem.table_mut(pt_frame).entries[idx.pt] = leaf;
     Ok(())
@@ -465,6 +484,19 @@ where
     })
 }
 
+/// Populate a freshly allocated per-process PML4 by sharing supervisor-only kernel entries
+/// (`PML4[0]` identity/UEFI kernel image + `PML4[256..512]` higher-half kernel stacks/heap)
+/// while keeping private user slots `PML4[1..256]` completely empty.
+pub fn clone_kernel_pml4_entries(src_kernel_pml4: &PageTable, dst_user_pml4: &mut PageTable) {
+    dst_user_pml4.zero();
+    // Share supervisor-only PML4[0] (kernel PE image, physical RAM identity map, LAPIC/IOAPIC MMIO).
+    dst_user_pml4.entries[0] = src_kernel_pml4.entries[0];
+    // Share supervisor-only upper-half kernel PML4[256..512] (guarded stacks & heap).
+    for idx in 256..ENTRIES_PER_TABLE {
+        dst_user_pml4.entries[idx] = src_kernel_pml4.entries[idx];
+    }
+}
+
 fn ensure_next_table<M: PageTableMemory>(
     mem: &mut M,
     parent_frame: PhysFrame,
@@ -476,6 +508,9 @@ fn ensure_next_table<M: PageTableMemory>(
     if existing.is_present() {
         if existing.is_huge() {
             return Err(PagingError::UnexpectedHugePage(va));
+        }
+        if user && !existing.is_user() {
+            return Err(PagingError::UserMappingInKernelTable(va));
         }
         return existing.frame().ok_or(PagingError::NotMapped(va));
     }
@@ -684,5 +719,51 @@ mod tests {
         let nx_fetch_violation = PageFaultError::decode(0x11);
         assert!(nx_fetch_violation.present);
         assert!(nx_fetch_violation.instruction_fetch);
+    }
+
+    #[test]
+    fn per_process_user_mappings_isolate_spaces_and_protect_kernel_tables() {
+        let mut mem = MockPageMemory::new(0x0010_0000);
+        let kernel_pml4 = mem.alloc_zeroed_table().unwrap();
+        let kern_va = 0x0000_0000_0020_0000u64; // PML4[0]
+        let heap_va = 0xFFFF_A000_0000_1000u64; // PML4[320]
+        let f_kern = PhysFrame::from_start_address(0x0020_0000).unwrap();
+        let f_heap = PhysFrame::from_start_address(0x0030_0000).unwrap();
+
+        map_4k(&mut mem, kernel_pml4, kern_va, f_kern, PagePermissions::KernelCode).unwrap();
+        map_4k(&mut mem, kernel_pml4, heap_va, f_heap, PagePermissions::KernelData).unwrap();
+
+        let proc_pml4 = mem.alloc_zeroed_table().unwrap();
+        let kernel_copy = mem.table_ref(kernel_pml4).clone();
+        clone_kernel_pml4_entries(&kernel_copy, mem.table_mut(proc_pml4));
+
+        // Kernel entries are shared supervisor-only (U/S = 0)
+        assert!(!translate_4k(&mem, proc_pml4, kern_va).unwrap().leaf_entry.is_user());
+        assert!(!translate_4k(&mem, proc_pml4, heap_va).unwrap().leaf_entry.is_user());
+
+        // Mapping a user page inside supervisor-only PML4[0] must be rejected!
+        let f_bad = PhysFrame::from_start_address(0x0050_0000).unwrap();
+        assert_eq!(
+            map_4k(&mut mem, proc_pml4, 0x0000_0000_0040_0000, f_bad, PagePermissions::UserCode),
+            Err(PagingError::UserMappingInKernelTable(0x0000_0000_0040_0000))
+        );
+
+        // Mapping a user page inside private PML4[1] succeeds with U/S=1 across all levels.
+        let user_code_va = 0x0000_0080_0040_0000u64;
+        let user_data_va = 0x0000_0080_0040_1000u64;
+        let f_ucode = PhysFrame::from_start_address(0x0060_0000).unwrap();
+        let f_udata = PhysFrame::from_start_address(0x0060_1000).unwrap();
+
+        map_4k(&mut mem, proc_pml4, user_code_va, f_ucode, PagePermissions::UserCode).unwrap();
+        map_4k(&mut mem, proc_pml4, user_data_va, f_udata, PagePermissions::UserData).unwrap();
+
+        let tr_code = translate_4k(&mem, proc_pml4, user_code_va).unwrap();
+        assert!(tr_code.leaf_entry.is_user() && !tr_code.leaf_entry.is_writable() && !tr_code.leaf_entry.is_no_execute());
+
+        let tr_data = translate_4k(&mem, proc_pml4, user_data_va).unwrap();
+        assert!(tr_data.leaf_entry.is_user() && tr_data.leaf_entry.is_writable() && tr_data.leaf_entry.is_no_execute());
+
+        // User mapping must NOT leak back into kernel_pml4.
+        assert_eq!(translate_4k(&mem, kernel_pml4, user_code_va), Err(PagingError::NotMapped(user_code_va)));
     }
 }

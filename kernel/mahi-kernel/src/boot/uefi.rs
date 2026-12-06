@@ -8,6 +8,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use mahi_arch::uefi_abi::{
     find_acpi_rsdp, summarize_memory_map, ConfigurationTable, Handle, LoadedImageProtocol,
@@ -25,10 +26,12 @@ const MEMORY_MAP_BUF_SIZE: usize = 64 * 1024;
 #[repr(C, align(16))]
 struct MemoryMapBuffer(UnsafeCell<[u8; MEMORY_MAP_BUF_SIZE]>);
 
-// SAFETY: Written once during single-threaded UEFI boot before `ExitBootServices`.
+// SAFETY: Written once during single-threaded UEFI boot before `ExitBootServices`,
+// enforced dynamically by `UEFI_EXITED`.
 unsafe impl Sync for MemoryMapBuffer {}
 
 static MEMORY_MAP_BUF: MemoryMapBuffer = MemoryMapBuffer(UnsafeCell::new([0; MEMORY_MAP_BUF_SIZE]));
+static UEFI_EXITED: AtomicBool = AtomicBool::new(false);
 
 /// Verified boot handoff information passed to safe `kernel_main` after `ExitBootServices`.
 #[derive(Copy, Clone, Debug)]
@@ -47,6 +50,7 @@ pub struct BootInfo {
 
 #[derive(Copy, Clone, Debug)]
 pub enum UefiBootError {
+    AlreadyExited,
     NullSystemTable,
     BadSystemTableSignature(u64),
     NullBootServices,
@@ -62,6 +66,7 @@ pub enum UefiBootError {
 impl core::fmt::Display for UefiBootError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
+            Self::AlreadyExited => write!(f, "exit_uefi_boot_services called more than once"),
             Self::NullSystemTable => write!(f, "null EFI_SYSTEM_TABLE pointer"),
             Self::BadSystemTableSignature(sig) => {
                 write!(f, "invalid EFI_SYSTEM_TABLE signature {sig:#018x}")
@@ -98,6 +103,9 @@ pub unsafe fn exit_uefi_boot_services(
     image_handle: Handle,
     system_table: *mut SystemTable,
 ) -> Result<BootInfo, UefiBootError> {
+    if UEFI_EXITED.swap(true, Ordering::AcqRel) {
+        return Err(UefiBootError::AlreadyExited);
+    }
     if system_table.is_null() {
         return Err(UefiBootError::NullSystemTable);
     }

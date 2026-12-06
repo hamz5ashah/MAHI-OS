@@ -26,8 +26,25 @@ struct SchedCell(UnsafeCell<RoundRobinScheduler<MAX_KERNEL_THREADS>>);
 unsafe impl Sync for SchedCell {}
 
 static SCHEDULER: SchedCell = SchedCell(UnsafeCell::new(RoundRobinScheduler::new(2)));
+static SCHED_LOCK: AtomicBool = AtomicBool::new(false);
 static SCHED_READY: AtomicBool = AtomicBool::new(false);
 static TIMER_TICKS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn with_scheduler<R>(f: impl FnOnce(&mut RoundRobinScheduler<MAX_KERNEL_THREADS>) -> R) -> R {
+    cpu::without_interrupts(|| {
+        while SCHED_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        // SAFETY: Exclusive access serialized by `SCHED_LOCK` with local IRQs disabled.
+        let result = f(unsafe { &mut *SCHEDULER.0.get() });
+        SCHED_LOCK.store(false, Ordering::Release);
+        result
+    })
+}
 
 // Minimal x86_64 trampoline for newly spawned kernel threads.
 // On `iretq` into a fresh thread:
@@ -55,9 +72,7 @@ extern "C" {
 
 /// Initialize the kernel thread scheduler on the active guarded bootstrap stack (`ThreadId(0)`).
 pub fn init(stack_base: u64, stack_top: u64, quantum_ticks: u32) -> Result<ThreadId, &'static str> {
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0.
-        let sched = unsafe { &mut *SCHEDULER.0.get() };
+    with_scheduler(|sched| {
         let id = sched
             .init_bootstrap(stack_base, stack_top, quantum_ticks)
             .map_err(|_| "failed to initialize bootstrap thread")?;
@@ -68,9 +83,7 @@ pub fn init(stack_base: u64, stack_top: u64, quantum_ticks: u32) -> Result<Threa
 
 /// Enable or disable LAPIC timer-driven preemptive round-robin context switching.
 pub fn set_preemption_enabled(enabled: bool) {
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0.
-        let sched = unsafe { &mut *SCHEDULER.0.get() };
+    with_scheduler(|sched| {
         sched.set_preemption_enabled(enabled);
     });
 }
@@ -118,9 +131,7 @@ pub fn spawn_kernel_thread(
         (initial_rsp as *mut ExceptionFrame).write(initial_frame);
     }
 
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0.
-        let sched = unsafe { &mut *SCHEDULER.0.get() };
+    with_scheduler(|sched| {
         sched
             .spawn(initial_rsp, stack.usable_start_va, stack_top)
             .map_err(|_| "kernel thread table full")
@@ -131,8 +142,10 @@ pub fn spawn_kernel_thread(
 #[inline]
 pub fn yield_now() {
     // SAFETY: IDT vector `0x81` is installed as our cooperative yield Interrupt Gate.
+    // Note: intentionally omits `nomem` so the compiler acts as a full memory barrier across
+    // thread context switches (other threads read/write shared memory before we resume).
     unsafe {
-        asm!("int 0x81", options(nomem, preserves_flags));
+        asm!("int 0x81", options(preserves_flags));
     }
 }
 
@@ -144,20 +157,12 @@ pub fn ticks() -> u64 {
 
 /// Snapshot of scheduler counters and active thread counts.
 pub fn stats() -> SchedulerStats {
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0.
-        let sched = unsafe { &*SCHEDULER.0.get() };
-        sched.stats()
-    })
+    with_scheduler(|sched| sched.stats())
 }
 
 /// Returns true once all non-bootstrap worker threads have exited.
 pub fn all_workers_exited() -> bool {
-    cpu::without_interrupts(|| {
-        // SAFETY: Single-core BSP with IF=0.
-        let sched = unsafe { &*SCHEDULER.0.get() };
-        sched.all_workers_exited()
-    })
+    with_scheduler(|sched| sched.all_workers_exited())
 }
 
 /// Called from `arch::interrupts` on LAPIC Timer IRQ (`0x20`) with `IF = 0`.
@@ -167,12 +172,10 @@ pub fn on_timer_irq(current_rsp: u64) -> u64 {
     if !SCHED_READY.load(Ordering::Acquire) {
         return current_rsp;
     }
-    // SAFETY: Running inside Interrupt Gate (IF=0) on single BSP core.
-    let sched = unsafe { &mut *SCHEDULER.0.get() };
-    match sched.on_timer_tick(current_rsp) {
+    with_scheduler(|sched| match sched.on_timer_tick(current_rsp) {
         Some(plan) => plan.next_rsp,
         None => current_rsp,
-    }
+    })
 }
 
 /// Called from `arch::interrupts` on cooperative yield (`int 0x81`) with `IF = 0`.
@@ -180,12 +183,10 @@ pub fn on_coop_yield(current_rsp: u64) -> u64 {
     if !SCHED_READY.load(Ordering::Acquire) {
         return current_rsp;
     }
-    // SAFETY: Running inside Interrupt Gate (IF=0) on single BSP core.
-    let sched = unsafe { &mut *SCHEDULER.0.get() };
-    match sched.yield_current(current_rsp) {
+    with_scheduler(|sched| match sched.yield_current(current_rsp) {
         Some(plan) => plan.next_rsp,
         None => current_rsp,
-    }
+    })
 }
 
 /// Called from `arch::interrupts` on thread exit (`int 0x82`) with `IF = 0`.
@@ -193,10 +194,8 @@ pub fn on_thread_exit(current_rsp: u64) -> u64 {
     if !SCHED_READY.load(Ordering::Acquire) {
         return current_rsp;
     }
-    // SAFETY: Running inside Interrupt Gate (IF=0) on single BSP core.
-    let sched = unsafe { &mut *SCHEDULER.0.get() };
-    match sched.exit_current() {
+    with_scheduler(|sched| match sched.exit_current() {
         Ok(plan) => plan.next_rsp,
         Err(_) => current_rsp,
-    }
+    })
 }

@@ -74,30 +74,52 @@ pub fn disable_legacy_8259_pic() {
     }
 }
 
+/// Read a 32-bit Local APIC MMIO register at 16-byte aligned `offset`.
+///
+/// # Safety
+/// `LAPIC_MMIO_BASE` must be mapped uncacheable (`KernelMmio`) and `offset` must be a valid
+/// 16-byte aligned LAPIC register offset `< 0x1000` (Intel SDM Vol. 3A Table 10-1).
 #[inline]
 unsafe fn lapic_read(offset: usize) -> u32 {
     let base = LAPIC_MMIO_BASE.load(Ordering::Acquire);
     debug_assert!(base != 0);
+    // SAFETY: Caller guarantees `LAPIC_MMIO_BASE` is mapped UC and `offset` is a valid LAPIC register.
     unsafe { read_volatile((base as usize + offset) as *const u32) }
 }
 
+/// Write a 32-bit Local APIC MMIO register at 16-byte aligned `offset`.
+///
+/// # Safety
+/// Same invariants as `lapic_read`, plus `val` must be a valid register value.
 #[inline]
 unsafe fn lapic_write(offset: usize, val: u32) {
     let base = LAPIC_MMIO_BASE.load(Ordering::Acquire);
     debug_assert!(base != 0);
+    // SAFETY: Caller guarantees `LAPIC_MMIO_BASE` is mapped UC and `(offset, val)` is valid.
     unsafe { write_volatile((base as usize + offset) as *mut u32, val) }
 }
 
+/// Read an indirect 32-bit I/O APIC register via `IOREGSEL`/`IOWIN` (Intel 82093AA §3.1).
+///
+/// # Safety
+/// `base` must be a mapped uncacheable (`KernelMmio`) I/O APIC page, `reg` a valid register index,
+/// and caller must serialize access (`IF = 0` on single-core BSP).
 #[inline]
 unsafe fn ioapic_read(base: u64, reg: u32) -> u32 {
+    // SAFETY: Caller guarantees `base` is mapped UC and IOREGSEL/IOWIN access is serialized.
     unsafe {
         write_volatile((base as usize + ioapic_reg::IOREGSEL) as *mut u32, reg);
         read_volatile((base as usize + ioapic_reg::IOWIN) as *const u32)
     }
 }
 
+/// Write an indirect 32-bit I/O APIC register via `IOREGSEL`/`IOWIN` (Intel 82093AA §3.1).
+///
+/// # Safety
+/// Same invariants as `ioapic_read`, plus `val` must be a valid redirection/config value.
 #[inline]
 unsafe fn ioapic_write(base: u64, reg: u32, val: u32) {
+    // SAFETY: Caller guarantees `base` is mapped UC and IOREGSEL/IOWIN access is serialized.
     unsafe {
         write_volatile((base as usize + ioapic_reg::IOREGSEL) as *mut u32, reg);
         write_volatile((base as usize + ioapic_reg::IOWIN) as *mut u32, val);
@@ -145,6 +167,7 @@ pub unsafe fn init_lapic_and_ioapic(madt: &MadtInfo) -> Result<ApicHardwareInfo,
         );
     }
 
+    // SAFETY: LAPIC MMIO page was mapped UC and software-enabled via SVR above.
     let (lapic_id, lapic_version, lapic_max_lvt) = unsafe {
         let id = decode_lapic_id(lapic_read(lapic_reg::ID));
         let (ver, max_lvt) = decode_lapic_version(lapic_read(lapic_reg::VERSION));

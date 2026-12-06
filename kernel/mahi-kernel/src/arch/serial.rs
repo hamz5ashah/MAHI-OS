@@ -61,17 +61,34 @@ pub fn init() -> bool {
 
 /// Write a single raw byte to COM1, converting `\n` into `\r\n` for standard terminals.
 pub fn write_byte(byte: u8) {
-    if !SERIAL_READY.load(Ordering::Acquire) {
-        return;
-    }
-    if byte == b'\n' {
-        write_raw_byte(b'\r');
-    }
-    write_raw_byte(byte);
+    crate::arch::cpu::without_interrupts(|| {
+        if !SERIAL_READY.load(Ordering::Acquire) {
+            return;
+        }
+        if byte == b'\n' {
+            write_raw_byte(b'\r');
+        }
+        write_raw_byte(byte);
+    });
+}
+
+/// Write a byte slice (e.g., validated kernel copy from Ring 3 `sys_write`) atomically to COM1.
+pub fn write_bytes(bytes: &[u8]) {
+    crate::arch::cpu::without_interrupts(|| {
+        if !SERIAL_READY.load(Ordering::Acquire) {
+            return;
+        }
+        for &byte in bytes {
+            if byte == b'\n' {
+                write_raw_byte(b'\r');
+            }
+            write_raw_byte(byte);
+        }
+    });
 }
 
 fn write_raw_byte(byte: u8) {
-    // SAFETY: COM1 was initialized by `init()` and `SERIAL_READY` is true.
+    // SAFETY: COM1 was initialized by `init()`, `SERIAL_READY` is true, and caller masked IRQs.
     unsafe {
         for _ in 0..TX_SPIN_LIMIT {
             if (inb(COM1_BASE + offset::LSR) & lsr::THRE) != 0 {
@@ -85,18 +102,20 @@ fn write_raw_byte(byte: u8) {
 
 /// Wait until both the Transmitter Holding Register and Shift Register are empty (`LSR.TEMT`).
 pub fn flush() {
-    if !SERIAL_READY.load(Ordering::Acquire) {
-        return;
-    }
-    // SAFETY: Reading COM1 LSR (`0x3FD`) is side-effect free.
-    unsafe {
-        for _ in 0..TX_SPIN_LIMIT {
-            if (inb(COM1_BASE + offset::LSR) & lsr::TEMT) != 0 {
-                break;
-            }
-            core::hint::spin_loop();
+    crate::arch::cpu::without_interrupts(|| {
+        if !SERIAL_READY.load(Ordering::Acquire) {
+            return;
         }
-    }
+        // SAFETY: Reading COM1 LSR (`0x3FD`) is side-effect free.
+        unsafe {
+            for _ in 0..TX_SPIN_LIMIT {
+                if (inb(COM1_BASE + offset::LSR) & lsr::TEMT) != 0 {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+        }
+    });
 }
 
 impl Write for SerialWriter {

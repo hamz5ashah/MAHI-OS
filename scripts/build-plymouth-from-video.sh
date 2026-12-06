@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # ماہی — 8-Second Video-to-Plymouth Boot Animation Compiler
-# Converts assets/boot-animation.mp4 into a crisp 24 FPS 1280x720 Plymouth theme
-# with #030e14 abyssal teal padding and #5be2ff luminous cyan fallback.
+# Default initrd-safe profile: 12 FPS, 640x360, 128-color indexed palette via
+# ffmpeg palettegen/paletteuse (no pngquant required; <=10 MiB initrd budget).
+# Override with PLYMOUTH_FPS / PLYMOUTH_WIDTH / PLYMOUTH_HEIGHT / PLYMOUTH_COLORS.
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -11,20 +12,23 @@ ASSET_VIDEO="${PROJECT_ROOT}/assets/boot-animation.mp4"
 THEME_NAME="mahi-boot"
 THEME_DIR="${PROJECT_ROOT}/config/includes.chroot/usr/share/plymouth/themes/${THEME_NAME}"
 FRAMES_DIR="${THEME_DIR}/frames"
-FPS=24
-DURATION=8
-WIDTH=1280
-HEIGHT=720
+FPS="${PLYMOUTH_FPS:-12}"
+DURATION="${PLYMOUTH_DURATION:-8}"
+WIDTH="${PLYMOUTH_WIDTH:-640}"
+HEIGHT="${PLYMOUTH_HEIGHT:-360}"
+MAX_COLORS="${PLYMOUTH_COLORS:-128}"
+SIZE_BUDGET_MIB="${PLYMOUTH_MAX_MIB:-10}"
 BG_HEX="030e14"
 
 mkdir -p "${FRAMES_DIR}"
 rm -f "${FRAMES_DIR}"/frame_*.png
 
 echo "[Plymouth] Target theme directory: ${THEME_DIR}"
+echo "[Plymouth] Profile: ${WIDTH}x${HEIGHT} @ ${FPS} FPS, ${MAX_COLORS}-color palette (budget <= ${SIZE_BUDGET_MIB} MiB)"
 
 generate_procedural_fallback_video() {
     local target_mp4="$1"
-    echo "[Plymouth] Generating procedural 8s ethereal cyan silhouette fallback video..."
+    echo "[Plymouth] Generating procedural ${DURATION}s ethereal cyan silhouette fallback video..."
     # Pure ffmpeg lavfi procedural cyan radial wave + luminous ring on #030e14 abyssal teal
     ffmpeg -y -hide_banner -loglevel error \
         -f lavfi -i "color=c=0x${BG_HEX}:s=${WIDTH}x${HEIGHT}:r=${FPS}:d=${DURATION}" \
@@ -48,12 +52,14 @@ else
     echo "[Plymouth] Using drop-in video: ${ASSET_VIDEO}"
 fi
 
-# Extract crisp 24 FPS 1280x720 frames padded with abyssal teal #030e14
-echo "[Plymouth] Extracting ${FPS} FPS frames (${WIDTH}x${HEIGHT}) via ffmpeg..."
+# Extract indexed-palette PNG frames using ffmpeg's built-in palettegen/paletteuse
+# (eliminates hard dependence on pngquant/Pillow and keeps initrd compact).
+echo "[Plymouth] Extracting ${FPS} FPS frames (${WIDTH}x${HEIGHT}, ${MAX_COLORS}-color palette) via ffmpeg..."
 ffmpeg -y -hide_banner -loglevel warning \
     -i "${VIDEO_SOURCE}" \
     -t "${DURATION}" \
-    -vf "fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x${BG_HEX},format=rgb24" \
+    -vf "fps=${FPS},scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x${BG_HEX},split[s0][s1];[s0]palettegen=max_colors=${MAX_COLORS}:stats_mode=diff[p];[s1][p]paletteuse=dither=none" \
+    -compression_level 9 \
     -start_number 1 \
     "${FRAMES_DIR}/frame_%04d.png"
 
@@ -62,33 +68,18 @@ if [[ "${FRAME_COUNT}" -lt 1 ]]; then
     echo "[Plymouth] ERROR: Zero PNG frames were extracted!"
     exit 1
 fi
-echo "[Plymouth] Extracted ${FRAME_COUNT} frames."
 
-# Optimize frame sizes via pngquant so initramfs remains compact and fast to decompress
-if command -v pngquant >/dev/null 2>&1; then
-    echo "[Plymouth] Optimizing ${FRAME_COUNT} PNG frames with pngquant..."
-    find "${FRAMES_DIR}" -maxdepth 1 -name 'frame_*.png' -print0 \
-        | xargs -0 -n 16 -P "$(nproc 2>/dev/null || echo 4)" \
-          pngquant --force --ext .png --quality=65-90 --speed 3 --strip || true
-    echo "[Plymouth] Frame optimization complete. Total size: $(du -sh "${FRAMES_DIR}" | awk '{print $1}')"
-elif python3 -c "import PIL" >/dev/null 2>&1; then
-    echo "[Plymouth] pngquant not installed — falling back to Pillow palette quantization..."
-    python3 - "${FRAMES_DIR}" <<'PYEOF'
-import sys, os, glob
-from PIL import Image
-frames_dir = sys.argv[1]
-for path in glob.glob(os.path.join(frames_dir, "frame_*.png")):
-    img = Image.open(path).convert("RGB")
-    img = img.quantize(colors=256, method=Image.MEDIANCUT, dither=Image.FLOYDSTEINBERG)
-    img.save(path, "PNG", optimize=True)
-PYEOF
-    echo "[Plymouth] Frame optimization complete. Total size: $(du -sh "${FRAMES_DIR}" | awk '{print $1}')"
-else
-    echo "[Plymouth] Skipping optimization (neither pngquant nor Pillow available)."
+TOTAL_BYTES="$(du -sb "${FRAMES_DIR}" | awk '{print $1}')"
+TOTAL_MIB=$(( (TOTAL_BYTES + 1048575) / 1048576 ))
+echo "[Plymouth] Extracted ${FRAME_COUNT} indexed PNG frames. Total size: $(du -sh "${FRAMES_DIR}" | awk '{print $1}') (${TOTAL_BYTES} bytes)."
+
+if [[ "${TOTAL_MIB}" -gt "${SIZE_BUDGET_MIB}" ]]; then
+    echo "[Plymouth] WARNING: Frame directory (${TOTAL_MIB} MiB) exceeds initrd size budget (${SIZE_BUDGET_MIB} MiB)."
+    echo "[Plymouth]          Consider lowering PLYMOUTH_WIDTH/PLYMOUTH_HEIGHT/PLYMOUTH_FPS or PLYMOUTH_COLORS."
 fi
 
 # Determine ambient loop window (final ~1 second of frames)
-LOOP_START=$(( FRAME_COUNT > 24 ? FRAME_COUNT - 24 : 1 ))
+LOOP_START=$(( FRAME_COUNT > FPS ? FRAME_COUNT - FPS : 1 ))
 
 # Write mahi-boot.plymouth descriptor
 cat > "${THEME_DIR}/${THEME_NAME}.plymouth" <<EOF
@@ -116,7 +107,7 @@ Window.SetBackgroundBottomColor(0.0117, 0.0549, 0.0784); // #030e14
 TOTAL_FRAMES = ${FRAME_COUNT};
 LOOP_START = ${LOOP_START};
 TARGET_FPS = ${FPS};
-// Plymouth refresh_callback runs at ~50Hz; advance animation smoothly at 24fps
+// Plymouth refresh_callback runs at ~50Hz; advance animation smoothly at ${FPS}fps
 TICKS_PER_FRAME = 50.0 / TARGET_FPS;
 
 screen_w = Window.GetWidth();

@@ -6,11 +6,13 @@
 //!   Section 7.5 (`SetWatchdogTimer`).
 
 use core::cell::UnsafeCell;
+use core::ffi::c_void;
 use core::ptr;
 
 use mahi_arch::uefi_abi::{
-    summarize_memory_map, Handle, MemoryMapError, MemoryMapSummary, Status, SystemTable,
-    EFI_BOOT_SERVICES_SIGNATURE, EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
+    summarize_memory_map, Handle, LoadedImageProtocol, MemoryMapError, MemoryMapSummary, Status,
+    SystemTable, EFI_BOOT_SERVICES_SIGNATURE, EFI_LOADED_IMAGE_PROTOCOL_GUID,
+    EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
 };
 
 use crate::arch::cpu;
@@ -33,9 +35,12 @@ static MEMORY_MAP_BUF: MemoryMapBuffer = MemoryMapBuffer(UnsafeCell::new([0; MEM
 pub struct BootInfo {
     pub uefi_revision: u32,
     pub firmware_revision: u32,
+    pub kernel_image_base: u64,
+    pub kernel_image_size: u64,
     pub descriptor_size: usize,
     pub descriptor_version: u32,
     pub memory_map_bytes: usize,
+    pub memory_map: &'static [u8],
     pub memory_summary: MemoryMapSummary,
 }
 
@@ -45,6 +50,7 @@ pub enum UefiBootError {
     BadSystemTableSignature(u64),
     NullBootServices,
     BadBootServicesSignature(u64),
+    LoadedImageProtocolFailed(Status),
     MemoryMapBufferTooSmall(usize),
     GetMemoryMapFailed(Status),
     UnsupportedDescriptorVersion(u32),
@@ -62,6 +68,9 @@ impl core::fmt::Display for UefiBootError {
             Self::NullBootServices => write!(f, "null EFI_BOOT_SERVICES pointer"),
             Self::BadBootServicesSignature(sig) => {
                 write!(f, "invalid EFI_BOOT_SERVICES signature {sig:#018x}")
+            }
+            Self::LoadedImageProtocolFailed(st) => {
+                write!(f, "HandleProtocol(LOADED_IMAGE) failed with status {:#x}", st.0)
             }
             Self::MemoryMapBufferTooSmall(req) => {
                 write!(f, "memory map buffer too small (firmware requires {req} bytes)")
@@ -109,6 +118,25 @@ pub unsafe fn exit_uefi_boot_services(
 
     let uefi_revision = st.hdr.revision;
     let firmware_revision = st.firmware_revision;
+
+    // Query EFI_LOADED_IMAGE_PROTOCOL (UEFI 2.10 Section 9.1) to capture our exact PE image
+    // physical base and size for Stage 2 frame reservation and strict W^X section mapping.
+    let mut loaded_image_ptr: *mut c_void = ptr::null_mut();
+    // SAFETY: `bs.handle_protocol` is a validated UEFI 2.10 Section 7.3.7 function pointer.
+    let li_status = unsafe {
+        (bs.handle_protocol)(
+            image_handle,
+            &EFI_LOADED_IMAGE_PROTOCOL_GUID,
+            &mut loaded_image_ptr,
+        )
+    };
+    if !li_status.is_success() || loaded_image_ptr.is_null() {
+        return Err(UefiBootError::LoadedImageProtocolFailed(li_status));
+    }
+    // SAFETY: Firmware returned a valid `EFI_LOADED_IMAGE_PROTOCOL` for `image_handle`.
+    let loaded_image = unsafe { &*(loaded_image_ptr as *const LoadedImageProtocol) };
+    let kernel_image_base = loaded_image.image_base as u64;
+    let kernel_image_size = loaded_image.image_size;
 
     // Disable the UEFI 5-minute boot watchdog timer (UEFI 2.10 Section 7.5: timeout = 0 disables).
     // SAFETY: Validated `BootServices` function pointer; ignore non-fatal unsupported status.
@@ -168,17 +196,21 @@ pub unsafe fn exit_uefi_boot_services(
         return Err(UefiBootError::ExitBootServicesFailed(last_exit_status));
     }
 
-    // SAFETY: `final_map_len <= MEMORY_MAP_BUF_SIZE` was written by `GetMemoryMap` and is now immutable.
-    let map_slice = unsafe { core::slice::from_raw_parts(buf_ptr, final_map_len) };
+    // SAFETY: `final_map_len <= MEMORY_MAP_BUF_SIZE` was written by `GetMemoryMap` into a `'static`
+    // buffer and is never mutated again after `ExitBootServices`.
+    let map_slice: &'static [u8] = unsafe { core::slice::from_raw_parts(buf_ptr, final_map_len) };
     let memory_summary =
         summarize_memory_map(map_slice, final_desc_size).map_err(UefiBootError::InvalidMemoryMap)?;
 
     Ok(BootInfo {
         uefi_revision,
         firmware_revision,
+        kernel_image_base,
+        kernel_image_size,
         descriptor_size: final_desc_size,
         descriptor_version: final_desc_ver,
         memory_map_bytes: final_map_len,
+        memory_map: map_slice,
         memory_summary,
     })
 }

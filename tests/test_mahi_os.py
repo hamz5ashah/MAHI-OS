@@ -77,12 +77,18 @@ class TestNoAIRegression(unittest.TestCase):
 
     def test_no_ai_references_in_os_tree(self) -> None:
         pattern = re.compile(
-            r"mahi-assistant|mahi-agent|phantom|ollama|tesseract|xdotool|kill-ai|claude-sonnet|deepseek|gemini-4",
+            r"mahi-assistant|mahi-agent|phantom|ollama|tesseract|xdotool|kill-ai"
+            r"|claude-sonnet|deepseek|gemini-4|GEMINI_API_KEY|@google/genai"
+            r"|MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API|ai\.studio|AI Studio|AI agent",
             re.IGNORECASE,
         )
         targets = [
             ROOT / "build.sh",
+            ROOT / "README.md",
             ROOT / "README-MAHI-OS.md",
+            ROOT / "metadata.json",
+            ROOT / "package.json",
+            *(p for p in [ROOT / ".env.example"] if p.exists()),
             *(p for p in (ROOT / "config").rglob("*") if p.is_file()),
             *(p for p in (ROOT / "scripts").rglob("*") if p.is_file()),
         ]
@@ -105,6 +111,7 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             ROOT / "build.sh",
             ROOT / "run-qemu.sh",
             ROOT / "scripts" / "build-plymouth-from-video.sh",
+            ROOT / "scripts" / "smoke-test-iso.sh",
             ROOT / "config" / "includes.chroot" / "etc" / "skel" / ".xinitrc",
             BIN_DIR / "mahi-mode",
             BIN_DIR / "mahi-ssh",
@@ -183,6 +190,9 @@ class TestSyntaxAndSchemas(unittest.TestCase):
                     "@INITRD_LIVE@",
                     "findiso=${iso_path}",
                     'if [ "${grub_platform}" = "efi" ]',
+                    "serial --unit=0 --speed=115200",
+                    "terminal_input --append serial",
+                    "terminal_output --append serial",
                 ):
                     self.assertIn(expected, grub_cfg)
                 self.assertNotIn("linux /live/vmlinuz ", grub_cfg)
@@ -203,7 +213,62 @@ class TestSyntaxAndSchemas(unittest.TestCase):
         self.assertIn("/etc/calamares/branding", hook)
         self.assertIn("branding.desc", hook)
         self.assertIn("bootloaderEntryName", hook)
+        self.assertIn("productWelcome", hook)
         self.assertIn("/usr/share/applications/install-debian.desktop", hook)
+        self.assertIn("/etc/calamares/modules/removeuser.conf", hook)
+        self.assertIn("username: mahi", hook)
+
+        # Verify Hook 0400's settings.conf patcher inserts `- removeuser` ONLY under `- exec:`,
+        # never under `- show:` (regression test against Debian bookworm's calamares-settings-debian).
+        py_blocks = re.findall(r"<<'PYEOF'[^\n]*\n(.*?)\nPYEOF", hook, re.S)
+        self.assertEqual(len(py_blocks), 3)
+        settings_py = py_blocks[2]
+        sample_settings = (
+            "sequence:\n"
+            "- show:\n"
+            "  - welcome\n"
+            "  - users\n"
+            "  - summary\n"
+            "- exec:\n"
+            "  - unpackfs\n"
+            "  - localecfg\n"
+            "  - users\n"
+            "  - displaymanager\n"
+            "- show:\n"
+            "  - finished\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "settings.conf"
+            cfg.write_text(sample_settings, encoding="utf-8")
+            res = subprocess.run(["python3", "-c", settings_py, str(cfg)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            patched = cfg.read_text(encoding="utf-8")
+            show_block = patched.split("- show:")[1].split("- exec:")[0]
+            exec_block = patched.split("- exec:")[1].split("- show:")[0]
+            self.assertNotIn("removeuser", show_block)
+            self.assertIn("  - removeuser\n  - users\n", exec_block)
+
+    def test_smoke_test_iso_script_checks_all_runtime_assertions(self) -> None:
+        smoke = (ROOT / "scripts" / "smoke-test-iso.sh").read_text(encoding="utf-8")
+        for expected in (
+            "mahi login:",
+            "sudo -n true",
+            "ufw status verbose",
+            "systemctl is-enabled ssh.service",
+            "passwd -S root",
+            "mahi-lang --set ur",
+        ):
+            self.assertIn(expected, smoke)
+        # Verify --help exits 0 cleanly without requiring an ISO
+        res = subprocess.run(["bash", str(ROOT / "scripts" / "smoke-test-iso.sh"), "--help"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        # Verify missing ISO fails cleanly with exit code 1
+        res_missing = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "smoke-test-iso.sh"), "--iso", "/nonexistent/mahi.iso"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_missing.returncode, 1)
 
     def test_bookworm_manifest_packages_and_no_duplicates(self) -> None:
         manifest_lines = [

@@ -131,6 +131,50 @@ pub fn read_cr2() -> u64 {
 }
 
 #[inline]
+pub fn read_cr3() -> u64 {
+    let val: u64;
+    // SAFETY: Reading CR3 (PML4 physical base) is side-effect free in Ring 0.
+    unsafe {
+        asm!("mov {}, cr3", out(reg) val, options(nomem, nostack, preserves_flags));
+    }
+    val
+}
+
+/// Load a new 4-level page-table root (`PML4` 4 KiB-aligned physical address) into `CR3`
+/// (Intel SDM Vol. 3A Section 4.5, Section 2.5).
+///
+/// # Safety
+/// `pml4_phys` must be 4 KiB-aligned and map the currently executing code, stack, GDT,
+/// TSS, and IDT with valid supervisor permissions.
+#[inline]
+pub unsafe fn write_cr3(pml4_phys: u64) {
+    debug_assert_eq!(pml4_phys & 0xFFF, 0);
+    unsafe {
+        asm!("mov cr3, {}", in(reg) pml4_phys, options(nostack, preserves_flags));
+    }
+}
+
+/// Invalidate a single TLB entry for virtual address `va` (`INVLPG`, Intel SDM Vol. 3A §4.10.4).
+#[allow(dead_code)]
+#[inline]
+pub fn invlpg(va: u64) {
+    // SAFETY: `invlpg` never faults and only invalidates cached TLB translations.
+    unsafe {
+        asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
+    }
+}
+
+#[inline]
+pub fn read_rsp() -> u64 {
+    let val: u64;
+    // SAFETY: Reading RSP is side-effect free.
+    unsafe {
+        asm!("mov {}, rsp", out(reg) val, options(nomem, nostack, preserves_flags));
+    }
+    val
+}
+
+#[inline]
 pub fn read_cr4() -> u64 {
     let val: u64;
     // SAFETY: Reading CR4 is side-effect free in Ring 0.

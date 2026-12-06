@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Automated QEMU/OVMF serial verification harness for Mahi Kernel Stage 1.
+"""Automated QEMU/OVMF serial verification harness for Mahi Kernel (Stages 1 & 2).
 
 Boots the compiled UEFI kernel in QEMU with OVMF firmware and `isa-debug-exit`,
 captures COM1 serial output, and exits 0 only if:
   1. QEMU exits cleanly with `isa-debug-exit` success status 33 ((0x10 << 1) | 1).
-  2. Required Stage 1 serial markers appear, including "Mahi kernel up".
+  2. Required Stage 1 + Stage 2 serial markers appear, including "Mahi kernel up".
   3. No kernel panic or fatal CPU exception markers appear.
 """
 
@@ -26,6 +26,10 @@ REQUIRED_MARKERS = [
     "[mahi] Loaded Mahi GDT",
     "[mahi] IDT self-test passed",
     "[mahi] CPU security:",
+    "[mahi] Stage 2 frame allocator:",
+    "[mahi] Stage 2 paging: loaded Mahi CR3=",
+    "[mahi] Stage 2 guard/W^X hardware #PF selftest passed",
+    "[mahi] Stage 2 kernel heap verified",
     "Mahi kernel up",
 ]
 
@@ -145,7 +149,7 @@ def main() -> int:
             print(f"[FAIL] {msg}", file=sys.stderr)
         return 1
 
-    print(f"[PASS] Mahi Kernel Stage 1 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
+    print(f"[PASS] Mahi Kernel Stages 1 & 2 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
     return 0
 
 

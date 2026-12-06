@@ -4,12 +4,13 @@
 //! - Intel SDM Vol. 3A Section 3.5.1 (GDT), Section 6.14 (64-bit IDT & Stack Alignment),
 //!   Table 6-1 (Exceptions with/without hardware error codes), Section 8.7 (64-bit TSS).
 
-use core::arch::global_asm;
+use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use mahi_arch::gdt::{selectors, GdtTable, Tss64};
 use mahi_arch::idt::{exception_name, GateType, IdtTable};
+use mahi_arch::paging::PageFaultError;
 
 use crate::arch::{cpu, qemu_exit};
 use crate::serial_println;
@@ -42,6 +43,14 @@ static IDT: BootCell<IdtTable> = BootCell::new(IdtTable::new());
 
 static TABLES_LOADED: AtomicBool = AtomicBool::new(false);
 static BREAKPOINT_HITS: AtomicU64 = AtomicU64::new(0);
+
+// Controlled single-shot #PF selftest probe state (only armed during Stage 2 self-tests).
+static PF_PROBE_ARMED: AtomicBool = AtomicBool::new(false);
+static PF_PROBE_EXPECTED_CR2: AtomicU64 = AtomicU64::new(0);
+static PF_PROBE_RECOVER_RIP: AtomicU64 = AtomicU64::new(0);
+static PF_PROBE_CAUGHT: AtomicBool = AtomicBool::new(false);
+static PF_PROBE_ACTUAL_CR2: AtomicU64 = AtomicU64::new(0);
+static PF_PROBE_ERROR_CODE: AtomicU64 = AtomicU64::new(0);
 
 /// Saved CPU register state pushed by `mahi_common_isr_stub` and hardware interrupt entry.
 ///
@@ -227,6 +236,20 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) {
         return;
     }
 
+    if vector == 14 && PF_PROBE_ARMED.load(Ordering::Acquire) {
+        let cr2 = cpu::read_cr2();
+        let expected = PF_PROBE_EXPECTED_CR2.load(Ordering::Acquire);
+        let recover = PF_PROBE_RECOVER_RIP.load(Ordering::Acquire);
+        if cr2 == expected && recover != 0 {
+            PF_PROBE_ARMED.store(false, Ordering::Release);
+            PF_PROBE_ACTUAL_CR2.store(cr2, Ordering::Release);
+            PF_PROBE_ERROR_CODE.store(frame.error_code, Ordering::Release);
+            PF_PROBE_CAUGHT.store(true, Ordering::Release);
+            frame.rip = recover;
+            return;
+        }
+    }
+
     serial_println!();
     serial_println!(
         "[mahi] FATAL CPU EXCEPTION: {} (vector={}, error_code={:#018x})",
@@ -235,7 +258,16 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) {
         frame.error_code
     );
     if vector == 14 {
-        serial_println!("[mahi]   CR2 (faulting linear addr) = {:#018x}", cpu::read_cr2());
+        let pf = PageFaultError::decode(frame.error_code);
+        serial_println!(
+            "[mahi]   CR2={:#018x} (P={}, W/R={}, U/S={}, RSVD={}, I/D={})",
+            cpu::read_cr2(),
+            pf.present,
+            pf.write,
+            pf.user,
+            pf.reserved_bit,
+            pf.instruction_fetch
+        );
     }
     serial_println!(
         "[mahi]   RIP={:#018x}  CS={:#06x}  RFLAGS={:#018x}",
@@ -329,4 +361,82 @@ pub fn run_idt_selftest() -> bool {
     }
     let after = BREAKPOINT_HITS.load(Ordering::Acquire);
     after == before + 1
+}
+
+/// Deliberately perform a single-byte read at `addr` expecting a hardware `#PF` (vector 14)
+/// with `CR2 == addr`. Returns `Some((cr2, error_code))` if `#PF` fired and recovered cleanly.
+///
+/// # Safety
+/// Must only be called in single-core Ring 0 after `init_tables()` on an intentionally
+/// unmapped guard page (if mapped, the read simply succeeds and returns `None`).
+pub unsafe fn probe_expected_page_fault_read(addr: u64) -> Option<(u64, u64)> {
+    PF_PROBE_CAUGHT.store(false, Ordering::Release);
+    PF_PROBE_EXPECTED_CR2.store(addr, Ordering::Release);
+    PF_PROBE_ACTUAL_CR2.store(0, Ordering::Release);
+    PF_PROBE_ERROR_CODE.store(0, Ordering::Release);
+
+    unsafe {
+        asm!(
+            "lea {rec}, [rip + 2f]",
+            "mov [{rec_slot}], {rec}",
+            "mov byte ptr [{armed_slot}], 1",
+            "movzx {tmp:e}, byte ptr [{addr}]",
+            "2:",
+            "mov byte ptr [{armed_slot}], 0",
+            addr = in(reg) addr,
+            rec_slot = in(reg) &PF_PROBE_RECOVER_RIP as *const AtomicU64,
+            armed_slot = in(reg) &PF_PROBE_ARMED as *const AtomicBool,
+            rec = out(reg) _,
+            tmp = out(reg) _,
+            options(nostack),
+        );
+    }
+
+    PF_PROBE_ARMED.store(false, Ordering::Release);
+    if PF_PROBE_CAUGHT.load(Ordering::Acquire) {
+        Some((
+            PF_PROBE_ACTUAL_CR2.load(Ordering::Acquire),
+            PF_PROBE_ERROR_CODE.load(Ordering::Acquire),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Deliberately perform a single-byte write at `addr` expecting a hardware `#PF` (vector 14)
+/// protection violation (`CR0.WP = 1`, `P = 1`, `W/R = 1`).
+///
+/// # Safety
+/// `addr` must point to a mapped read-only kernel page (`KernelRoData`) with `CR0.WP = 1`.
+pub unsafe fn probe_expected_page_fault_write(addr: u64) -> Option<(u64, u64)> {
+    PF_PROBE_CAUGHT.store(false, Ordering::Release);
+    PF_PROBE_EXPECTED_CR2.store(addr, Ordering::Release);
+    PF_PROBE_ACTUAL_CR2.store(0, Ordering::Release);
+    PF_PROBE_ERROR_CODE.store(0, Ordering::Release);
+
+    unsafe {
+        asm!(
+            "lea {rec}, [rip + 2f]",
+            "mov [{rec_slot}], {rec}",
+            "mov byte ptr [{armed_slot}], 1",
+            "mov byte ptr [{addr}], 0",
+            "2:",
+            "mov byte ptr [{armed_slot}], 0",
+            addr = in(reg) addr,
+            rec_slot = in(reg) &PF_PROBE_RECOVER_RIP as *const AtomicU64,
+            armed_slot = in(reg) &PF_PROBE_ARMED as *const AtomicBool,
+            rec = out(reg) _,
+            options(nostack),
+        );
+    }
+
+    PF_PROBE_ARMED.store(false, Ordering::Release);
+    if PF_PROBE_CAUGHT.load(Ordering::Acquire) {
+        Some((
+            PF_PROBE_ACTUAL_CR2.load(Ordering::Acquire),
+            PF_PROBE_ERROR_CODE.load(Ordering::Acquire),
+        ))
+    } else {
+        None
+    }
 }

@@ -6,8 +6,12 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod frame;
 pub mod gdt;
+pub mod heap;
 pub mod idt;
+pub mod paging;
+pub mod pe;
 pub mod security;
 pub mod serial_regs;
 pub mod uefi_abi;

@@ -1,13 +1,17 @@
-//! Mahi OS Kernel — Stage 1: UEFI Boot, Memory Map, GDT/TSS/IDT, Serial, Clean Halt.
+//! Mahi OS Kernel — Stages 1 & 2: UEFI Boot, GDT/TSS/IDT, Frame Allocator, 4-Level W^X Paging,
+//! Guard Pages, and Kernel Heap.
 //!
 //! Zero external crates; all pure logic resides in `mahi-arch` (`#![forbid(unsafe_code)]`)
-//! and all privileged hardware access is isolated to `arch/` and `boot/`.
+//! and all privileged hardware access is isolated to `arch/`, `boot/`, and `mm/`.
 
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod arch;
 mod boot;
+mod mm;
 
 use core::panic::PanicInfo;
 
@@ -71,7 +75,7 @@ fn kernel_main(boot: BootInfo) -> ! {
     }
     serial_println!("[mahi] IDT self-test passed (int3 -> handler -> iretq)");
 
-    // Enable architectural CPU security mitigations supported by this CPU.
+    // Enable architectural CPU security mitigations supported by this CPU (WP, NXE, SMEP, SMAP).
     // SAFETY: Running in Ring 0 on supervisor-only identity page tables with interrupts disabled.
     let (features, hardening) = unsafe { cpu::apply_cpu_hardening() };
     serial_println!(
@@ -85,7 +89,14 @@ fn kernel_main(boot: BootInfo) -> ! {
         hardening.smap_enabled
     );
 
-    // Stage 1 acceptance marker required by automated QEMU verification.
+    // Stage 2: Physical frame allocator, 4-level W^X page tables, guard pages, and kernel heap.
+    // SAFETY: Called once on BSP after GDT/IDT and CR0.WP/EFER.NXE are active with IF=0.
+    if let Err(err) = unsafe { mm::init_stage2(&boot) } {
+        serial_println!("[mahi] ERROR: Stage 2 memory init failed: {:?}", err);
+        qemu_exit::exit_failure();
+    }
+
+    // Acceptance marker required by automated QEMU verification.
     serial_println!("Mahi kernel up");
 
     qemu_exit::exit_success()

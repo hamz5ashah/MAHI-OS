@@ -47,6 +47,7 @@ replacements = {
     "bootloaderEntryName": "Mahi",
     "productLogo": "mahi-logo.png",
     "productIcon": "mahi-logo.png",
+    "productWelcome": "mahi-logo.png",
 }
 
 def patch(key, value, body):
@@ -106,6 +107,65 @@ with open(path, "w", encoding="utf-8") as f:
 print("[Hook 0400] Branded /usr/share/applications/install-debian.desktop (Exec=install-debian preserved).")
 PYEOF
     chmod 0755 "${INSTALL_DESKTOP}" || true
+fi
+
+# 3. Remove the baked-in live account (`mahi`, password `mahi`) from installed disks
+#    before Calamares runs its `users` module. Verified against Debian 12 bookworm:
+#    - calamares 3.2.61-1 ships /usr/lib/x86_64-linux-gnu/calamares/modules/removeuser/
+#    - calamares-settings-debian's settings.conf runs `unpackfs` -> ... -> `users`
+#      without `removeuser`, so without this step the chroot-created `mahi:mahi`
+#      account (in sudo/docker/wireshark) would persist on installed disks.
+#    - Running `removeuser` immediately BEFORE `users` removes the live account while
+#      still allowing the installing user to choose `mahi` with their own password.
+CALAMARES_SETTINGS="/etc/calamares/settings.conf"
+if [[ -f "${CALAMARES_SETTINGS}" && -d /etc/calamares/modules ]]; then
+    if find /usr/lib /usr/lib64 -path '*/calamares/modules/removeuser/module.desc' 2>/dev/null | grep -q .; then
+        cat > /etc/calamares/modules/removeuser.conf <<'EOF'
+---
+username: mahi
+EOF
+        python3 - "${CALAMARES_SETTINGS}" <<'PYEOF'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+if any(re.match(r"^\s*-\s+removeuser\s*$", line) for line in lines):
+    print("[Hook 0400] Calamares settings.conf already schedules removeuser.")
+    sys.exit(0)
+
+# Insert `- removeuser` immediately before `- users` ONLY inside the `- exec:` block
+# (never inside `- show:`, where `users` is a UI view page and `removeuser` is invalid).
+out = []
+in_exec = False
+inserted = False
+for line in lines:
+    if re.match(r"^\s*-\s+exec:\s*$", line):
+        in_exec = True
+        out.append(line)
+        continue
+    if in_exec and re.match(r"^(?:\s*-\s+show:\s*$|[A-Za-z0-9_-]+:)", line):
+        in_exec = False
+    if in_exec and not inserted:
+        m = re.match(r"^(\s*)-\s+users\s*$", line)
+        if m:
+            out.append(f"{m.group(1)}- removeuser\n")
+            inserted = True
+    out.append(line)
+
+if not inserted:
+    print("[Hook 0400] warning: could not locate '- users' under '- exec:' in settings.conf; removeuser not scheduled.", file=sys.stderr)
+    sys.exit(1)
+
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(out)
+print("[Hook 0400] Scheduled Calamares removeuser (username: mahi) before users under - exec: in settings.conf.")
+PYEOF
+    else
+        echo "[Hook 0400] warning: Calamares removeuser module not found; skipping removeuser.conf"
+    fi
 fi
 
 echo "[Hook 0400] Calamares installer branding complete."

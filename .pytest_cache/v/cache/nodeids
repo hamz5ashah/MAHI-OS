@@ -14,6 +14,7 @@
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_bootloaders_use_live_build_placeholders",
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_build_sh_uses_lb_config_usage",
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_calamares_dynamic_branding_and_no_duplicate_desktop_files",
+  "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_smoke_test_iso_script_checks_all_runtime_assertions",
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_strict_os_branding_without_os_suffix",
   "tests/test_mahi_os.py::TestTriLingualI18n::test_catalog_key_parity_rtl_and_bookworm_m17n",
   "tests/test_mahi_os.py::TestTriLingualI18n::test_mahi_lang_desktop_localization_uses_install_debian"

@@ -108,6 +108,50 @@ pub type SetWatchdogTimerFn = unsafe extern "efiapi" fn(
     watchdog_data: *const u16,
 ) -> Status;
 
+/// `EFI_GUID` (UEFI 2.10 Section 2.3.1, 16 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Guid {
+    pub data1: u32,
+    pub data2: u16,
+    pub data3: u16,
+    pub data4: [u8; 8],
+}
+
+/// `EFI_LOADED_IMAGE_PROTOCOL_GUID` = `{5B1B31A1-9562-11D2-8E3F-00A0C969723B}`
+/// (UEFI 2.10 Section 9.1).
+pub const EFI_LOADED_IMAGE_PROTOCOL_GUID: Guid = Guid {
+    data1: 0x5B1B_31A1,
+    data2: 0x9562,
+    data3: 0x11D2,
+    data4: [0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
+};
+
+/// `EFI_LOADED_IMAGE_PROTOCOL` (UEFI 2.10 Section 9.1, x64 layout verified against EDK II `LoadedImage.h`).
+#[repr(C)]
+pub struct LoadedImageProtocol {
+    pub revision: u32,
+    pub parent_handle: Handle,
+    pub system_table: *mut SystemTable,
+    pub device_handle: Handle,
+    pub file_path: *mut c_void,
+    pub reserved: *mut c_void,
+    pub load_options_size: u32,
+    pub load_options: *mut c_void,
+    pub image_base: *mut c_void,
+    pub image_size: u64,
+    pub image_code_type: u32,
+    pub image_data_type: u32,
+    pub unload: *const c_void,
+}
+
+/// `EFI_HANDLE_PROTOCOL` function pointer type (UEFI 2.10 Section 7.3.7).
+pub type HandleProtocolFn = unsafe extern "efiapi" fn(
+    handle: Handle,
+    protocol: *const Guid,
+    interface: *mut *mut c_void,
+) -> Status;
+
 /// `EFI_BOOT_SERVICES` (UEFI 2.10 Section 4.4.1, exact field order verified against EDK II `UefiSpec.h`).
 ///
 /// Unused slots are typed as `*const c_void` while preserving exact ABI offsets.
@@ -138,7 +182,7 @@ pub struct BootServices {
     pub install_protocol_interface: *const c_void,
     pub reinstall_protocol_interface: *const c_void,
     pub uninstall_protocol_interface: *const c_void,
-    pub handle_protocol: *const c_void,
+    pub handle_protocol: HandleProtocolFn,
     pub reserved: *const c_void,
     pub register_protocol_notify: *const c_void,
     pub locate_handle: *const c_void,
@@ -445,10 +489,17 @@ mod tests {
         assert_eq!(offset_of!(BootServices, hdr), 0x00);
         assert_eq!(offset_of!(BootServices, raise_tpl), 0x18);
         assert_eq!(offset_of!(BootServices, get_memory_map), 0x38);
+        assert_eq!(offset_of!(BootServices, handle_protocol), 0x98);
         assert_eq!(offset_of!(BootServices, install_configuration_table), 0xC0);
         assert_eq!(offset_of!(BootServices, exit_boot_services), 0xE8);
         assert_eq!(offset_of!(BootServices, set_watchdog_timer), 0x100);
         assert_eq!(size_of::<BootServices>(), 0x178);
+
+        // UEFI 2.10 Section 9.1 (`EFI_LOADED_IMAGE_PROTOCOL`, x64)
+        assert_eq!(size_of::<Guid>(), 16);
+        assert_eq!(offset_of!(LoadedImageProtocol, image_base), 0x40);
+        assert_eq!(offset_of!(LoadedImageProtocol, image_size), 0x48);
+        assert_eq!(size_of::<LoadedImageProtocol>(), 0x60);
 
         // UEFI 2.10 Section 7.2
         assert_eq!(size_of::<MemoryDescriptor>(), 40);

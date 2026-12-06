@@ -100,7 +100,7 @@ EOF
 
 preflight_checks() {
     if [[ "${EUID}" -ne 0 ]]; then
-        log_err "build.sh must be run as root (e.g. sudo ./build.sh)."
+        log_err "build.sh must be run as root (e.g. sudo bash ./build.sh)."
         exit 1
     fi
 
@@ -306,8 +306,8 @@ EOF
     log_ok "Output  : ${ISO_OUTPUT} (${iso_size})"
     log_ok "SHA256  : $(cat "${ISO_OUTPUT}.sha256")"
     log_ok "Summary : ${LOG_DIR}/build-summary.txt"
-    log_ok "Test GUI: ./run-qemu.sh"
-    log_ok "Test CLI: ./run-qemu.sh --cli"
+    log_ok "Test GUI: bash ./run-qemu.sh"
+    log_ok "Test CLI: bash ./run-qemu.sh --cli"
     log_ok "=============================================================="
 }
 

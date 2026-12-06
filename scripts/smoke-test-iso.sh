@@ -4,13 +4,22 @@
 #
 # Boots mahi.iso headless under QEMU (--cli serial console, COM1 115200 8N1),
 # selects "ماہی Live (Pure CLI / Headless)" in GRUB, logs into the live session
-# as mahi/mahi, and asserts:
+# as mahi/mahi, and runs ALL runtime assertions (never short-circuiting after
+# login):
 #   1. Live boot reaches serial login prompt (`mahi login:`)
-#   2. `sudo -n true` works passwordless for `mahi` in the live session
-#   3. `ufw status verbose` is active with `Default: deny (incoming)`
-#   4. `ssh.service` is disabled and inactive
-#   5. `passwd -S root` reports `root L` (root account locked)
-#   6. `mahi-lang --set ur` succeeds (`mahi-lang --current` == `ur`, RTL env set)
+#   2. Authenticated shell login as `mahi` (`id -un` == `mahi`)
+#   3. `sudo -n true` works passwordless for `mahi` in the live session
+#   4. `ufw status verbose` is active with `Default: deny (incoming)`
+#   5. `ssh.service` is disabled and inactive
+#   6. `passwd -S root` reports `root L` (root account locked)
+#   7. `50-mahi-hardening.conf` enforces root/password/kbd-interactive auth off
+#   8. Calamares `install-debian.desktop` + `removeuser.conf` + `settings.conf`
+#   9. Plymouth default theme `mahi-boot` + descriptor + frames present
+#  10. LightDM `user-session=xfce` + live `autologin-user=mahi` configured
+#  11. `mahi-lang --set ur` succeeds (`mahi-lang --current` == `ur`, RTL env set)
+#
+# Echo-safe marker wrapping, computed guest-side token evaluation, failure
+# diagnostics, and JSON summary output live in scripts/smoke_harness.py.
 #
 # Exit codes:
 #   0  All assertions passed
@@ -25,10 +34,11 @@ RAM_MB="2048"
 CPUS="2"
 UEFI_MODE=0
 LOG_PATH=""
+SUMMARY_PATH=""
 
 usage() {
     cat <<'EOF'
-Usage: ./scripts/smoke-test-iso.sh [OPTIONS]
+Usage: bash ./scripts/smoke-test-iso.sh [OPTIONS]
 
 Options:
   --iso <path>       Path to mahi.iso (default: ./mahi.iso)
@@ -37,6 +47,7 @@ Options:
   --cpus <N>         Guest vCPU count (default: 2)
   --uefi             Boot via OVMF UEFI firmware instead of SeaBIOS
   --log <path>       Save full raw serial console transcript to file
+  --summary <path>   Write machine-readable JSON summary of all checks to file
   -h, --help         Show this help
 EOF
 }
@@ -49,6 +60,7 @@ while [[ $# -gt 0 ]]; do
         --cpus) CPUS="$2"; shift 2 ;;
         --uefi) UEFI_MODE=1; shift ;;
         --log) LOG_PATH="$2"; shift 2 ;;
+        --summary) SUMMARY_PATH="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "[ERROR] Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -66,7 +78,7 @@ fi
 
 if [[ ! -f "${ISO_PATH}" ]]; then
     echo "[FAIL] ISO not found: ${ISO_PATH}" >&2
-    echo "       Build it first on a Debian 12/13 host with: sudo ./build.sh" >&2
+    echo "       Build it first on a Debian 12/13 host with: sudo bash ./build.sh" >&2
     exit 1
 fi
 
@@ -86,7 +98,7 @@ if [[ "${UEFI_MODE}" -eq 1 ]]; then
     fi
 fi
 
-exec python3 - "${ISO_PATH}" "${TIMEOUT_SEC}" "${RAM_MB}" "${CPUS}" "${OVMF_CODE}" "${LOG_PATH}" <<'PYEOF'
+exec python3 - "${PROJECT_ROOT}" "${ISO_PATH}" "${TIMEOUT_SEC}" "${RAM_MB}" "${CPUS}" "${OVMF_CODE}" "${LOG_PATH}" "${SUMMARY_PATH}" <<'PYEOF'
 import os
 import pty
 import re
@@ -96,20 +108,18 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 
-iso_path = sys.argv[1]
-timeout_sec = int(sys.argv[2])
-ram_mb = sys.argv[3]
-cpus = sys.argv[4]
-ovmf_code = sys.argv[5]
-log_path = sys.argv[6]
+project_root = sys.argv[1]
+iso_path = sys.argv[2]
+timeout_sec = int(sys.argv[3])
+ram_mb = sys.argv[4]
+cpus = sys.argv[5]
+ovmf_code = sys.argv[6]
+log_path = sys.argv[7]
+summary_path = sys.argv[8]
 
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
-
-
-def strip_ansi(text: str) -> str:
-    return ANSI_RE.sub("", text).replace("\r", "")
+sys.path.insert(0, os.path.join(project_root, "scripts"))
+import smoke_harness as sh
 
 
 class SerialHarness:
@@ -140,7 +150,7 @@ class SerialHarness:
             return False
         text = chunk.decode("utf-8", errors="replace")
         self.raw_buf += text
-        self.clean_buf += strip_ansi(text)
+        self.clean_buf += sh.strip_ansi(text)
         if self.log_fh:
             self.log_fh.write(text)
             self.log_fh.flush()
@@ -149,8 +159,8 @@ class SerialHarness:
     def send(self, data: bytes) -> None:
         os.write(self.master_fd, data)
 
-    def wait_for(self, pattern: str, step_timeout: float, start_pos: int = 0) -> re.Match | None:
-        regex = re.compile(pattern, re.MULTILINE)
+    def wait_for(self, pattern: str | re.Pattern[str], step_timeout: float, start_pos: int = 0) -> re.Match | None:
+        regex = re.compile(pattern, re.MULTILINE) if isinstance(pattern, str) else pattern
         limit = min(self.deadline, time.monotonic() + step_timeout)
         while time.monotonic() < limit:
             m = regex.search(self.clean_buf, start_pos)
@@ -163,19 +173,17 @@ class SerialHarness:
         return regex.search(self.clean_buf, start_pos)
 
     def run_cmd(self, tag: str, cmd: str, step_timeout: float = 20.0) -> tuple[int, str]:
-        start_marker = f"__MAHI_START_{tag}__"
-        end_marker = f"__MAHI_END_{tag}_RC="
         pos = len(self.clean_buf)
-        line = f"printf '\\n{start_marker}\\n'; {cmd}; printf '\\n{end_marker}%d__\\n' $?\n"
-        self.send(line.encode("utf-8"))
-        m = self.wait_for(re.escape(end_marker) + r"(\d+)__", step_timeout, start_pos=pos)
+        wrapped = sh.build_wrapped_cmd(tag, cmd)
+        self.send(wrapped.encode("utf-8"))
+        end_re = sh.end_regex_for(tag)
+        m = self.wait_for(end_re, step_timeout, start_pos=pos)
         if not m:
             return -1, self.clean_buf[pos:]
-        rc = int(m.group(1))
-        segment = self.clean_buf[pos : m.start()]
-        idx = segment.find(start_marker)
-        body = segment[idx + len(start_marker) :].strip() if idx != -1 else segment.strip()
-        return rc, body
+        parsed = sh.extract_cmd_output(self.clean_buf[pos : m.end()], tag)
+        if parsed is None:
+            return -1, self.clean_buf[pos : m.end()]
+        return parsed
 
     def close(self) -> None:
         try:
@@ -215,6 +223,7 @@ qemu_cmd = [
 ]
 
 kvm_enabled = os.access("/dev/kvm", os.R_OK | os.W_OK)
+accelerator = "kvm" if kvm_enabled else "tcg"
 if kvm_enabled:
     qemu_cmd.extend(["-enable-kvm", "-cpu", "host"])
     print("[smoke] Acceleration: KVM (-cpu host)")
@@ -223,6 +232,7 @@ else:
     print("[smoke] Acceleration: TCG software emulation (-cpu max; slower boot)")
 
 step_scale = 1.0 if kvm_enabled else 2.5
+firmware = "uefi" if ovmf_code else "bios"
 
 if ovmf_code:
     qemu_cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}"])
@@ -237,7 +247,7 @@ else:
 
 print(f"[smoke] Booting {iso_path} (timeout={timeout_sec}s)...")
 harness = SerialHarness(qemu_cmd, timeout_sec, log_path)
-results: list[tuple[str, bool, str]] = []
+results: list[sh.CheckResult] = []
 
 try:
     # Step 1: Select GRUB entry #2 ("ماہی Live (Pure CLI / Headless)") once GRUB appears on serial
@@ -254,55 +264,42 @@ try:
     # Step 2: Wait for serial login prompt
     login_match = harness.wait_for(r"mahi login:", step_timeout=max(60.0, timeout_sec - 60.0))
     if not login_match:
-        results.append(("live_boot_login", False, "Timed out waiting for 'mahi login:' on serial"))
+        results.append(sh.CheckResult("live_boot_login", False, "Timed out waiting for 'mahi login:' on serial"))
         raise RuntimeError("Live boot did not reach login prompt")
-    results.append(("live_boot_login", True, "Reached 'mahi login:' on serial console"))
+    results.append(sh.CheckResult("live_boot_login", True, "Reached 'mahi login:' on serial console"))
 
-    # Authenticate as mahi / mahi
+    # Step 3: Authenticate as mahi / mahi
     harness.send(b"mahi\n")
     pw_match = harness.wait_for(r"Password:", step_timeout=20.0 * step_scale, start_pos=login_match.end())
     if not pw_match:
-        results.append(("mahi_auth", False, "Did not receive Password: prompt"))
+        results.append(sh.CheckResult("mahi_auth", False, "Did not receive Password: prompt"))
         raise RuntimeError("Login failed before password prompt")
     harness.send(b"mahi\n")
 
     # Wait for zsh initialization (compinit + neofetch banner) to reach prompt before running commands
     harness.wait_for(r"└─\$|mahi@mahi|\$\s*$", step_timeout=25.0 * step_scale, start_pos=pw_match.end())
-    rc, who = harness.run_cmd("WHOAMI", "id -un", step_timeout=25.0 * step_scale)
-    if rc != 0 or "mahi" not in who:
-        results.append(("mahi_auth", False, f"Shell login failed (rc={rc}, out={who!r})"))
-        raise RuntimeError("Authenticated shell check failed")
-    results.append(("mahi_auth", True, "Logged in as user 'mahi'"))
-
-    # Check 1: Passwordless sudo in live session
-    rc, out = harness.run_cmd("SUDO", "sudo -n true", step_timeout=20.0 * step_scale)
-    results.append(("live_sudo_nopasswd", rc == 0, f"sudo -n true rc={rc}"))
-
-    # Check 2: UFW active with default deny incoming
-    rc, out = harness.run_cmd("UFW", "sudo -n ufw status verbose", step_timeout=20.0 * step_scale)
-    ufw_ok = (
-        rc == 0
-        and re.search(r"Status:\s+active", out, re.IGNORECASE) is not None
-        and re.search(r"Default:\s+deny\s+\(incoming\)", out, re.IGNORECASE) is not None
+    rc_auth, out_auth = harness.run_cmd(
+        sh.AUTH_CHECK_SPEC.tag,
+        sh.AUTH_CHECK_SPEC.cmd,
+        step_timeout=sh.AUTH_CHECK_SPEC.step_timeout * step_scale,
     )
-    results.append(("ufw_default_deny", ufw_ok, " ".join(out.splitlines()[:4])[:140]))
+    auth_res = sh.evaluate_token_check(sh.AUTH_CHECK_SPEC, rc_auth, out_auth)
+    results.append(auth_res)
+    if not auth_res.passed:
+        raise RuntimeError("Authenticated shell check failed")
 
-    # Check 3: ssh.service disabled and inactive
-    rc_en, out_en = harness.run_cmd("SSH_EN", "systemctl is-enabled ssh.service || true", step_timeout=20.0 * step_scale)
-    rc_act, out_act = harness.run_cmd("SSH_ACT", "systemctl is-active ssh.service || true", step_timeout=20.0 * step_scale)
-    ssh_ok = ("disabled" in out_en) and ("inactive" in out_act)
-    results.append(("ssh_disabled", ssh_ok, f"enabled={out_en.strip()!r}, active={out_act.strip()!r}"))
+    # Extract user/home context from auth output for failure diagnostics on subsequent checks
+    ctx_match = re.search(r"user=\S+\s+home=\S+", out_auth)
+    ctx_info = ctx_match.group(0) if ctx_match else ""
 
-    # Check 4: root account locked
-    rc, out = harness.run_cmd("ROOT_LOCK", "sudo -n passwd -S root", step_timeout=20.0 * step_scale)
-    root_ok = rc == 0 and re.search(r"^root\s+L\b", out, re.MULTILINE) is not None
-    results.append(("root_locked", root_ok, out.strip()))
-
-    # Check 5: mahi-lang --set ur succeeds and persists ur + RTL env
-    rc_set, out_set = harness.run_cmd("LANG_SET", "mahi-lang --set ur", step_timeout=25.0 * step_scale)
-    rc_cur, out_cur = harness.run_cmd("LANG_CUR", "mahi-lang --current && grep GTK_TEXT_DIRECTION ~/.config/mahi/lang.env", step_timeout=20.0 * step_scale)
-    lang_ok = (rc_set == 0) and (rc_cur == 0) and ("ur" in out_cur) and ('GTK_TEXT_DIRECTION="rtl"' in out_cur)
-    results.append(("mahi_lang_ur", lang_ok, f"rc_set={rc_set}, state={out_cur.strip()!r}"))
+    # Step 4: Run ALL post-login checks without short-circuiting on failure
+    results.extend(
+        sh.run_post_login_checks(
+            runner=harness.run_cmd,
+            step_scale=step_scale,
+            context_info=ctx_info,
+        )
+    )
 
     # Clean poweroff (best-effort)
     harness.send(b"sudo -n poweroff\n")
@@ -313,20 +310,30 @@ finally:
     harness.close()
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
-print("\n=== ماہی Runtime ISO Smoke Test Summary ===")
-all_ok = len(results) >= 7
-for name, ok, detail in results:
-    status = "PASS" if ok else "FAIL"
-    print(f"  [{status}] {name:20s} : {detail}")
-    if not ok:
-        all_ok = False
+summary_payload = sh.build_summary_payload(
+    iso_path=iso_path,
+    firmware=firmware,
+    accelerator=accelerator,
+    results=results,
+)
+if summary_path:
+    sh.write_summary_json(summary_path, summary_payload)
+    print(f"[smoke] Wrote JSON summary: {summary_path}")
 
-if not all_ok:
+print("\n=== ماہی Runtime ISO Smoke Test Summary ===")
+for item in results:
+    status = "PASS" if item.passed else "FAIL"
+    print(f"  [{status}] {item.name:24s} : {item.detail}")
+
+if not summary_payload["overall_passed"]:
     print("\n--- Last 40 lines of serial output ---")
     tail = "\n".join(harness.clean_buf.splitlines()[-40:])
     print(tail)
     sys.exit(1)
 
-print("\n[PASS] All Mahi OS live ISO runtime assertions passed.")
+print(
+    f"\n[PASS] All {summary_payload['passed_count']}/{summary_payload['total_count']} "
+    "Mahi OS live ISO runtime assertions passed."
+)
 sys.exit(0)
 PYEOF

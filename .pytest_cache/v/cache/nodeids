@@ -17,5 +17,11 @@
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_smoke_test_iso_script_checks_all_runtime_assertions",
   "tests/test_mahi_os.py::TestSyntaxAndSchemas::test_strict_os_branding_without_os_suffix",
   "tests/test_mahi_os.py::TestTriLingualI18n::test_catalog_key_parity_rtl_and_bookworm_m17n",
-  "tests/test_mahi_os.py::TestTriLingualI18n::test_mahi_lang_desktop_localization_uses_install_debian"
+  "tests/test_mahi_os.py::TestTriLingualI18n::test_mahi_lang_desktop_localization_uses_install_debian",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_echoed_command_alone_never_satisfies_any_computed_token_check",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_extract_takes_last_line_anchored_start_marker_as_defense_in_depth",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_legacy_extractor_fails_on_tty_echo_while_new_extractor_passes",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_mahi_lang_failure_diagnostics_include_rc_user_home_and_lang_env",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_run_post_login_checks_never_short_circuits_and_writes_json_summary",
+  "tests/test_smoke_harness.py::TestSmokeHarnessEchoRegression::test_wrapped_command_executes_cleanly_in_real_posix_shell"
 ]

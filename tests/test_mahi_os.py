@@ -143,6 +143,7 @@ class TestSyntaxAndSchemas(unittest.TestCase):
     def test_all_python_files_compile(self) -> None:
         py_files = [
             ROOT / "scripts" / "generate-default-assets.py",
+            ROOT / "scripts" / "smoke_harness.py",
             ROOT / "scripts" / "verify-bookworm-packages.py",
             BIN_DIR / "mahi-lang",
             BIN_DIR / "burp-cli",
@@ -272,15 +273,22 @@ class TestSyntaxAndSchemas(unittest.TestCase):
 
     def test_smoke_test_iso_script_checks_all_runtime_assertions(self) -> None:
         smoke = (ROOT / "scripts" / "smoke-test-iso.sh").read_text(encoding="utf-8")
+        harness = (ROOT / "scripts" / "smoke_harness.py").read_text(encoding="utf-8")
+        combined = smoke + "\n" + harness
         for expected in (
             "mahi login:",
+            "--summary",
             "sudo -n true",
             "ufw status verbose",
             "systemctl is-enabled ssh.service",
             "passwd -S root",
             "mahi-lang --set ur",
+            "50-mahi-hardening.conf",
+            "removeuser.conf",
+            "plymouth-set-default-theme",
+            "autologin-user=mahi",
         ):
-            self.assertIn(expected, smoke)
+            self.assertIn(expected, combined)
         # Verify --help exits 0 cleanly without requiring an ISO
         res = subprocess.run(["bash", str(ROOT / "scripts" / "smoke-test-iso.sh"), "--help"], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)

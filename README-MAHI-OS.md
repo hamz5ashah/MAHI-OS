@@ -41,10 +41,14 @@ cp /path/to/burpsuite_pro.jar       assets/burpsuite_pro.jar
 ## 3. Build `mahi.iso` (With Full Per-Step Debug Logs)
 
 ```bash
-chmod +x build.sh run-qemu.sh scripts/build-plymouth-from-video.sh scripts/generate-default-assets.py
 python3 scripts/verify-bookworm-packages.py
-sudo ./build.sh
+sudo bash ./build.sh
 ```
+
+> **Windows / Git `100644` File-Mode Note:** Workflows and commands in this guide invoke scripts explicitly via `bash ./build.sh`, `bash ./run-qemu.sh`, and `bash ./scripts/smoke-test-iso.sh` so repositories committed from Windows (where NTFS tracks files as `100644`) never fail with `Permission denied`. `.gitattributes` enforces LF line endings (`eol=lf`) for `*.sh`, `*.hook.chroot`, and `config/includes.chroot/usr/local/bin/*`. If you commit new or updated scripts from Windows and want to record executable bits in Git, run:
+> ```bash
+> git update-index --chmod=+x build.sh run-qemu.sh scripts/*.sh config/hooks/live/*.hook.chroot config/includes.chroot/usr/local/bin/*
+> ```
 
 ### Debugging & Inspecting Build Logs
 Every build step logs both to the live terminal and to `logs/`:
@@ -62,12 +66,12 @@ Every build step logs both to the live terminal and to `logs/`:
 
 ### QEMU/KVM — GUI Desktop Mode (8GB RAM, KVM, VirtIO GPU)
 ```bash
-./run-qemu.sh
+bash ./run-qemu.sh
 ```
 
 ### QEMU/KVM — Pure CLI / Headless Serial Console Mode
 ```bash
-./run-qemu.sh --cli
+bash ./run-qemu.sh --cli
 # At GRUB prompt select: "ماہی Live (Pure CLI / Headless)"
 # Exit QEMU monitor anytime with: Ctrl+A then X
 ```
@@ -76,16 +80,24 @@ Every build step logs both to the live terminal and to `logs/`:
 ```bash
 qemu-img create -f raw persistence.img 8G
 mkfs.ext4 -L persistence persistence.img
-./run-qemu.sh --uefi --persist persistence.img
+bash ./run-qemu.sh --uefi --persist persistence.img
 ```
 
 ### QEMU/KVM — Headless CI Smoke Test (`scripts/smoke-test-iso.sh`)
 ```bash
-# Legacy BIOS (default): boots Pure CLI over serial and asserts login, sudo, UFW, SSH, root lock, and mahi-lang --set ur
-./scripts/smoke-test-iso.sh --iso ./mahi.iso --log logs/smoke-test.log
+# Legacy BIOS (default): boots Pure CLI over serial, runs ALL runtime checks, and writes JSON summary
+bash ./scripts/smoke-test-iso.sh \
+  --iso ./mahi.iso \
+  --log logs/smoke-test-bios.log \
+  --summary logs/smoke-summary-bios.json
 
 # UEFI (OVMF):
-./scripts/smoke-test-iso.sh --iso ./mahi.iso --uefi --timeout 300 --log logs/smoke-test-uefi.log
+bash ./scripts/smoke-test-iso.sh \
+  --iso ./mahi.iso \
+  --uefi \
+  --timeout 300 \
+  --log logs/smoke-test-uefi.log \
+  --summary logs/smoke-summary-uefi.json
 ```
 
 ### VirtualBox (Windows / macOS / Linux)
@@ -122,7 +134,7 @@ sudo dd if=mahi.iso of=/dev/sdX bs=4M status=progress oflag=sync
 - **Verification & Pre-Build Audit:**
   - `python3 scripts/verify-bookworm-packages.py` — Audits every package in `config/package-lists/mahi.list.chroot` against Debian 12 (`bookworm`) indexes.
   - `python3 -m pytest tests -v` — Runs syntax, schema, no-AI regression, bootloader, Calamares, tri-lingual, hardening, and `burp-cli` checks.
-  - `./scripts/smoke-test-iso.sh --iso ./mahi.iso` — Headless QEMU runtime assertion suite against a built `mahi.iso` (exits 0/1 for CI).
+  - `bash ./scripts/smoke-test-iso.sh --iso ./mahi.iso --summary logs/smoke-summary-bios.json` — Headless QEMU runtime assertion suite against a built `mahi.iso` (exits 0/1 for CI).
   - `make -C kernel check` — Builds and runs the experimental Rust `no_std` kernel host unit tests and QEMU/OVMF serial boot test.
 
 ---
@@ -142,30 +154,30 @@ python3 -m pytest tests -v -s
 python3 scripts/verify-bookworm-packages.py
 
 # 3. Build mahi.iso (logs every step under logs/)
-sudo ./build.sh
+sudo bash ./build.sh
 
 # 4. Inspect initrd size (confirm Plymouth video frames did not bloat initrd)
 ls -lh binary/live/initrd.img-* mahi.iso
 cat logs/build-summary.txt
 
 # 5. Run headless QEMU/KVM smoke tests (Legacy BIOS + UEFI)
-./scripts/smoke-test-iso.sh --iso ./mahi.iso --timeout 240 --log logs/smoke-test-bios.log
-./scripts/smoke-test-iso.sh --iso ./mahi.iso --uefi --timeout 240 --log logs/smoke-test-uefi.log
+bash ./scripts/smoke-test-iso.sh --iso ./mahi.iso --timeout 240 --log logs/smoke-test-bios.log --summary logs/smoke-summary-bios.json
+bash ./scripts/smoke-test-iso.sh --iso ./mahi.iso --uefi --timeout 240 --log logs/smoke-test-uefi.log --summary logs/smoke-summary-uefi.json
 
 # 6. Optional interactive GUI + Calamares disk install verification
-./run-qemu.sh
+bash ./run-qemu.sh
 ```
 
 ### Expected Passing Output
-- `pytest tests`: all tests pass and `[NoAI-Scan]` prints every scanned required root file (`.env.example`, `vite.config.ts`, `README.md`, `README-MAHI-OS.md`, `metadata.json`, `package.json`, `build.sh`).
+- `pytest tests`: all tests pass (including `tests/test_smoke_harness.py`) and `[NoAI-Scan]` prints every scanned required root file (`.env.example`, `vite.config.ts`, `README.md`, `README-MAHI-OS.md`, `metadata.json`, `package.json`, `build.sh`).
 - `verify-bookworm-packages.py`: `All 146 packages verified present in Debian 12 (bookworm).`
-- `sudo ./build.sh`: exits `0`, produces `./mahi.iso` and `logs/build-summary.txt` with SHA256 checksum.
-- `smoke-test-iso.sh` (both BIOS and UEFI): prints `[PASS]` for `LOGIN`, `WHOAMI`, `SUDO_NOPASSWD`, `ROOT_LOCKED`, `SSH_DISABLED`, `UFW_ACTIVE_DENY`, and `MAHI_LANG_UR`, and exits `0`.
+- `sudo bash ./build.sh`: exits `0`, produces `./mahi.iso` and `logs/build-summary.txt` with SHA256 checksum.
+- `smoke-test-iso.sh` (both BIOS and UEFI): prints `[PASS]` for `live_boot_login`, `mahi_auth`, `live_sudo_nopasswd`, `ufw_default_deny`, `ssh_disabled`, `root_locked`, `sshd_hardening_dropin`, `calamares_removeuser_cfg`, `plymouth_mahi_theme`, `lightdm_live_autologin`, and `mahi_lang_ur`, writes `logs/smoke-summary-<bios|uefi>.json`, and exits `0`.
 
 ### Logs to Send Back If Anything Fails
 Attach or paste these exact files from `logs/`:
 1. `logs/build-summary.txt` (if build completed)
 2. `logs/latest.log` (or the last ~200 lines of whichever `logs/step-0X-*.log` failed)
-3. `logs/smoke-test-bios.log` and `logs/smoke-test-uefi.log` (if a QEMU smoke test failed)
+3. `logs/smoke-summary-bios.json`, `logs/smoke-summary-uefi.json`, `logs/smoke-test-bios.log`, and `logs/smoke-test-uefi.log` (if a QEMU smoke test failed)
 4. Output of `ls -lh binary/live/initrd.img-*` (if Plymouth boot or initramfs generation failed)
 

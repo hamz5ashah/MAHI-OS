@@ -2,10 +2,10 @@
 # ==============================================================================
 # ماہی (mahi.iso) — High-Performance QEMU/KVM Test Launcher (GUI & Pure CLI)
 # Usage:
-#   ./run-qemu.sh                  # Boot GUI Desktop mode (8GB RAM, KVM, VirtIO)
-#   ./run-qemu.sh --cli            # Boot Pure CLI / Headless serial console
-#   ./run-qemu.sh --uefi           # Boot via OVMF UEFI firmware
-#   ./run-qemu.sh --persist usb.img # Attach persistent ext4 volume labeled 'persistence'
+#   bash ./run-qemu.sh                  # Boot GUI Desktop mode (8GB RAM, KVM, VirtIO)
+#   bash ./run-qemu.sh --cli            # Boot Pure CLI / Headless serial console
+#   bash ./run-qemu.sh --uefi           # Boot via OVMF UEFI firmware
+#   bash ./run-qemu.sh --persist usb.img # Attach persistent ext4 volume labeled 'persistence'
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -23,7 +23,7 @@ SSH_FWD_PORT="2222"
 
 usage() {
     cat <<'EOF'
-Usage: ./run-qemu.sh [OPTIONS]
+Usage: bash ./run-qemu.sh [OPTIONS]
 
 Options:
   --iso <path>       Path to mahi.iso (default: ./mahi.iso)
@@ -59,7 +59,7 @@ fi
 
 if [[ ! -f "${ISO_PATH}" ]]; then
     echo "[ERROR] ISO not found at: ${ISO_PATH}"
-    echo "Build it first with: sudo ./build.sh"
+    echo "Build it first with: sudo bash ./build.sh"
     exit 1
 fi
 

@@ -79,6 +79,7 @@ jobs:
       - name: Run headless QEMU ISO smoke tests (BIOS and UEFI)
         run: |
           set -euo pipefail
+          mkdir -p logs
           if [[ -e /dev/kvm ]]; then
             sudo chmod 666 /dev/kvm || true
           fi
@@ -96,18 +97,45 @@ jobs:
           echo "[CI] Smoke Timeout    : ${SMOKE_TIMEOUT}s per firmware target"
           echo "================================================================"
 
+          BIOS_RC=0
           echo "--- Running Legacy BIOS (SeaBIOS) ISO smoke test ---"
           bash ./scripts/smoke-test-iso.sh \
             --iso ./mahi.iso \
             --timeout "${SMOKE_TIMEOUT}" \
-            --log logs/smoke-test-bios.log
+            --log logs/smoke-test-bios.log \
+            --summary logs/smoke-summary-bios.json || BIOS_RC=$?
 
+          UEFI_RC=0
           echo "--- Running UEFI (OVMF) ISO smoke test ---"
           bash ./scripts/smoke-test-iso.sh \
             --iso ./mahi.iso \
             --uefi \
             --timeout "${SMOKE_TIMEOUT}" \
-            --log logs/smoke-test-uefi.log
+            --log logs/smoke-test-uefi.log \
+            --summary logs/smoke-summary-uefi.json || UEFI_RC=$?
+
+          echo "================================================================"
+          echo "[CI] BIOS Smoke Summary (exit=${BIOS_RC})"
+          echo "================================================================"
+          if [[ -f logs/smoke-summary-bios.json ]]; then
+            cat logs/smoke-summary-bios.json
+          else
+            echo "[CI] logs/smoke-summary-bios.json not created"
+          fi
+
+          echo "================================================================"
+          echo "[CI] UEFI Smoke Summary (exit=${UEFI_RC})"
+          echo "================================================================"
+          if [[ -f logs/smoke-summary-uefi.json ]]; then
+            cat logs/smoke-summary-uefi.json
+          else
+            echo "[CI] logs/smoke-summary-uefi.json not created"
+          fi
+
+          if [[ "${BIOS_RC}" -ne 0 || "${UEFI_RC}" -ne 0 ]]; then
+            echo "[CI] Smoke test failed (BIOS_RC=${BIOS_RC}, UEFI_RC=${UEFI_RC})" >&2
+            exit 1
+          fi
 
       - name: Upload build and smoke-test logs (always)
         if: always()

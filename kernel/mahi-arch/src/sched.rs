@@ -25,7 +25,8 @@ pub enum SchedError {
     NoRunnableThread,
 }
 
-/// Thread Control Block (TCB) storing saved interrupt-frame `RSP` and stack bounds.
+/// Thread Control Block (TCB) storing saved interrupt-frame `RSP`, stack bounds,
+/// per-thread address space (`CR3`), and Ring-0 kernel stack top (`TSS.RSP0`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ThreadControlBlock {
     pub id: ThreadId,
@@ -33,6 +34,9 @@ pub struct ThreadControlBlock {
     pub saved_rsp: u64,
     pub stack_base: u64,
     pub stack_top: u64,
+    pub cr3: u64,
+    pub rsp0: u64,
+    pub is_user: bool,
     pub ticks_run: u64,
 }
 
@@ -44,17 +48,23 @@ impl ThreadControlBlock {
             saved_rsp: 0,
             stack_base: 0,
             stack_top: 0,
+            cr3: 0,
+            rsp0: 0,
+            is_user: false,
             ticks_run: 0,
         }
     }
 }
 
-/// Decision returned when a cooperative yield, timer preemption, or thread exit switches stacks.
+/// Decision returned when a cooperative yield, timer preemption, or thread exit switches contexts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct SwitchPlan {
     pub from: ThreadId,
     pub to: ThreadId,
     pub next_rsp: u64,
+    pub next_cr3: u64,
+    pub next_rsp0: u64,
+    pub next_is_user: bool,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -114,6 +124,17 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
         stack_top: u64,
         quantum_ticks: u32,
     ) -> Result<ThreadId, SchedError> {
+        self.init_bootstrap_with_cr3(stack_base, stack_top, 0, quantum_ticks)
+    }
+
+    /// Register the bootstrap kernel thread with its explicit kernel `CR3` physical address.
+    pub fn init_bootstrap_with_cr3(
+        &mut self,
+        stack_base: u64,
+        stack_top: u64,
+        kernel_cr3: u64,
+        quantum_ticks: u32,
+    ) -> Result<ThreadId, SchedError> {
         if self.current.is_some() {
             return Err(SchedError::AlreadyInitialized);
         }
@@ -128,6 +149,9 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
             saved_rsp: 0,
             stack_base,
             stack_top,
+            cr3: kernel_cr3,
+            rsp0: stack_top,
+            is_user: false,
             ticks_run: 0,
         };
         self.current = Some(0);
@@ -152,13 +176,27 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
         }
     }
 
-    /// Spawn a new ready kernel thread with a pre-built initial interrupt frame at `initial_rsp`.
-    /// Reuses `Unused` or `Exited` slots cleanly (never reusing bootstrap slot 0).
+    /// Spawn a new ready kernel thread sharing the bootstrap `CR3`.
     pub fn spawn(
         &mut self,
         initial_rsp: u64,
         stack_base: u64,
         stack_top: u64,
+    ) -> Result<ThreadId, SchedError> {
+        let boot_cr3 = self.threads[0].cr3;
+        self.spawn_with_context(initial_rsp, stack_base, stack_top, boot_cr3, stack_top, false)
+    }
+
+    /// Spawn a new ready thread (Ring 0 kernel or Ring 3 user) with explicit `cr3`, `rsp0`, and `is_user`.
+    /// Reuses `Unused` or `Exited` slots cleanly (never reusing bootstrap slot 0).
+    pub fn spawn_with_context(
+        &mut self,
+        initial_rsp: u64,
+        stack_base: u64,
+        stack_top: u64,
+        cr3: u64,
+        rsp0: u64,
+        is_user: bool,
     ) -> Result<ThreadId, SchedError> {
         if self.current.is_none() {
             return Err(SchedError::NotInitialized);
@@ -176,6 +214,9 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
             saved_rsp: initial_rsp,
             stack_base,
             stack_top,
+            cr3,
+            rsp0,
+            is_user,
             ticks_run: 0,
         };
         self.enqueue_ready(idx);
@@ -219,6 +260,9 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
             from: ThreadId(cur),
             to: ThreadId(next),
             next_rsp: self.threads[next].saved_rsp,
+            next_cr3: self.threads[next].cr3,
+            next_rsp0: self.threads[next].rsp0,
+            next_is_user: self.threads[next].is_user,
         })
     }
 
@@ -252,6 +296,9 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
             from: ThreadId(cur),
             to: ThreadId(next),
             next_rsp: self.threads[next].saved_rsp,
+            next_cr3: self.threads[next].cr3,
+            next_rsp0: self.threads[next].rsp0,
+            next_is_user: self.threads[next].is_user,
         })
     }
 
@@ -272,6 +319,9 @@ impl<const MAX_THREADS: usize> RoundRobinScheduler<MAX_THREADS> {
             from: ThreadId(cur),
             to: ThreadId(next),
             next_rsp: self.threads[next].saved_rsp,
+            next_cr3: self.threads[next].cr3,
+            next_rsp0: self.threads[next].rsp0,
+            next_is_user: self.threads[next].is_user,
         })
     }
 
@@ -393,5 +443,52 @@ mod tests {
         let _ = sched.exit_current().unwrap();
         let t3 = sched.spawn(0x6000, 0x5000, 0x6000).unwrap();
         assert_eq!(t3, t1);
+    }
+
+    #[test]
+    fn ring3_user_threads_carry_distinct_cr3_and_rsp0_across_preemption() {
+        let mut sched = RoundRobinScheduler::<4>::new(1);
+        let boot = sched
+            .init_bootstrap_with_cr3(0xFFFF_9000_0000_1000, 0xFFFF_9000_0001_1000, 0x10_0000, 1)
+            .unwrap();
+        let u1 = sched
+            .spawn_with_context(
+                0xFFFF_9000_0010_3F50,
+                0xFFFF_9000_0010_1000,
+                0xFFFF_9000_0010_5000,
+                0x20_0000,
+                0xFFFF_9000_0010_5000,
+                true,
+            )
+            .unwrap();
+        let u2 = sched
+            .spawn_with_context(
+                0xFFFF_9000_0012_3F50,
+                0xFFFF_9000_0012_1000,
+                0xFFFF_9000_0012_5000,
+                0x30_0000,
+                0xFFFF_9000_0012_5000,
+                true,
+            )
+            .unwrap();
+
+        sched.set_preemption_enabled(true);
+        let p1 = sched.on_timer_tick(0xFFFF_9000_0001_0E00).unwrap();
+        assert_eq!(
+            (p1.from, p1.to, p1.next_cr3, p1.next_rsp0, p1.next_is_user),
+            (boot, u1, 0x20_0000, 0xFFFF_9000_0010_5000, true)
+        );
+
+        let p2 = sched.on_timer_tick(0xFFFF_9000_0010_4F00).unwrap();
+        assert_eq!(
+            (p2.from, p2.to, p2.next_cr3, p2.next_rsp0, p2.next_is_user),
+            (u1, u2, 0x30_0000, 0xFFFF_9000_0012_5000, true)
+        );
+
+        let p3 = sched.on_timer_tick(0xFFFF_9000_0012_4F00).unwrap();
+        assert_eq!(
+            (p3.from, p3.to, p3.next_cr3, p3.next_rsp0, p3.next_is_user),
+            (u2, boot, 0x10_0000, 0xFFFF_9000_0001_1000, false)
+        );
     }
 }

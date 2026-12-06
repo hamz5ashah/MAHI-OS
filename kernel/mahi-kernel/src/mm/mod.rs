@@ -18,8 +18,9 @@ use core::cell::UnsafeCell;
 use mahi_arch::elf::{parse_elf64_exec, ElfError};
 use mahi_arch::frame::{BitmapFrameAllocator, FrameStats, PhysFrame, PAGE_SIZE};
 use mahi_arch::paging::{
-    clone_kernel_pml4_entries, map_4k, map_guarded_region, map_or_update_4k, translate_4k,
-    GuardedRegion, PageFaultError, PagePermissions, PageTable, PageTableMemory, PagingError,
+    clone_kernel_pml4_entries, map_4k, map_guarded_region, map_or_update_4k,
+    reclaim_user_address_space, translate_4k, unmap_4k, GuardedRegion, PageFaultError,
+    PagePermissions, PageTable, PageTableMemory, PagingError, ReclaimedCounts,
 };
 use mahi_arch::pe::{parse_pe32_plus_headers, PeError};
 use mahi_arch::syscall::{USER_STACK_GUARDED_BASE, USER_STACK_PAGES};
@@ -55,6 +56,21 @@ const THREAD_STACK_SLOT_STRIDE: u64 = 128 * 1024;
 static ACTIVE_PML4_PHYS: AtomicU64 = AtomicU64::new(0);
 static NEXT_THREAD_STACK_VA: AtomicU64 = AtomicU64::new(THREAD_STACK_POOL_BASE);
 static FRAME_LOCK: AtomicBool = AtomicBool::new(false);
+
+struct StackSlotPool {
+    slots: [u64; 32],
+    len: usize,
+}
+
+struct StackPoolCell(UnsafeCell<StackSlotPool>);
+
+// SAFETY: Accessed strictly while holding `FRAME_LOCK` under `cpu::without_interrupts`.
+unsafe impl Sync for StackPoolCell {}
+
+static FREE_STACK_SLOTS: StackPoolCell = StackPoolCell(UnsafeCell::new(StackSlotPool {
+    slots: [0; 32],
+    len: 0,
+}));
 
 struct BootFrameCell(UnsafeCell<BitmapFrameAllocator<FRAME_BITMAP_WORDS>>);
 
@@ -524,7 +540,8 @@ pub fn ensure_identity_ro_mapped(phys_addr: u64, len: usize) -> Result<(), Pagin
 }
 
 /// Allocate and map a new guarded kernel thread stack (`usable_pages` RW+NX pages flanked by
-/// unmapped lower and upper 4 KiB guard pages).
+/// unmapped lower and upper 4 KiB guard pages). Reuses freed virtual-address slots when available
+/// so repeated process spawn/reap cycles do not allocate additional kernel page-table frames.
 pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, PagingError> {
     if usable_pages == 0 || usable_pages > 28 {
         return Err(PagingError::MisalignedAddress(usable_pages as u64));
@@ -535,9 +552,17 @@ pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, 
     }
     let pml4 = PhysFrame::from_start_address(pml4_phys)
         .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
-    let base_va = NEXT_THREAD_STACK_VA.fetch_add(THREAD_STACK_SLOT_STRIDE, Ordering::AcqRel);
 
     with_frame_allocator(|frames| {
+        // SAFETY: `FRAME_LOCK` is held exclusively with local IRQs disabled.
+        let pool = unsafe { &mut *FREE_STACK_SLOTS.0.get() };
+        let base_va = if pool.len > 0 {
+            pool.len -= 1;
+            pool.slots[pool.len]
+        } else {
+            NEXT_THREAD_STACK_VA.fetch_add(THREAD_STACK_SLOT_STRIDE, Ordering::AcqRel)
+        };
+
         let mut pt_mem = IdentityPageTableMemory { frames };
         let region = map_guarded_region(
             &mut pt_mem,
@@ -554,6 +579,92 @@ pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, 
             va += PAGE_SIZE;
         }
         Ok(region)
+    })
+}
+
+/// Unmap a guarded kernel thread stack, reclaim all of its backing physical frames, and return
+/// its virtual-address slot to `FREE_STACK_SLOTS` for reuse.
+///
+/// Caller MUST ensure no CPU or thread is currently executing on `region`.
+pub fn free_guarded_thread_stack(region: GuardedRegion) -> Result<usize, PagingError> {
+    let pml4_phys = ACTIVE_PML4_PHYS.load(Ordering::Acquire);
+    if pml4_phys == 0 {
+        return Err(PagingError::NotMapped(0));
+    }
+    let pml4 = PhysFrame::from_start_address(pml4_phys)
+        .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
+
+    with_frame_allocator(|frames| {
+        let mut freed = 0usize;
+        let mut va = region.usable_start_va;
+        while va < region.usable_end_va {
+            let unmapped_frame = {
+                let mut pt_mem = IdentityPageTableMemory { frames };
+                unmap_4k(&mut pt_mem, pml4, va)?
+            };
+            cpu::invlpg(va);
+            let _ = frames.deallocate_frame(unmapped_frame);
+            freed += 1;
+            va += PAGE_SIZE;
+        }
+
+        // SAFETY: `FRAME_LOCK` is held exclusively with local IRQs disabled.
+        let pool = unsafe { &mut *FREE_STACK_SLOTS.0.get() };
+        if pool.len < pool.slots.len() {
+            pool.slots[pool.len] = region.lower_guard_va;
+            pool.len += 1;
+        }
+        Ok(freed)
+    })
+}
+
+/// Reclaim every private user leaf frame and user page-table frame (`PML4[1..256]` + `user_pml4`)
+/// belonging to an inactive per-process address space. Never touches shared kernel subtrees.
+pub fn destroy_user_address_space(pml4_phys: u64) -> Result<ReclaimedCounts, PagingError> {
+    let kernel_cr3 = kernel_pml4_phys();
+    let active_cr3 = cpu::read_cr3() & !0xFFF;
+    if pml4_phys == 0 || pml4_phys == kernel_cr3 || pml4_phys == active_cr3 {
+        return Err(PagingError::MisalignedAddress(pml4_phys));
+    }
+    let user_pml4 = PhysFrame::from_start_address(pml4_phys)
+        .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
+
+    with_frame_allocator(|frames| {
+        let mut to_free = Vec::new();
+        let counts = {
+            let pt_mem = IdentityPageTableMemory { frames };
+            reclaim_user_address_space(&pt_mem, user_pml4, |frame| to_free.push(frame))?
+        };
+        for frame in to_free {
+            let _ = frames.deallocate_frame(frame);
+        }
+        Ok(counts)
+    })
+}
+
+/// Current number of free 4 KiB physical frames tracked by `FRAME_ALLOCATOR`.
+pub fn free_frame_count() -> usize {
+    with_frame_allocator(|frames| frames.stats().free_frames)
+}
+
+/// Allocate a single zeroed, 4 KiB-aligned, identity-mapped physical RAM frame for DMA (VirtIO).
+pub fn alloc_zeroed_dma_frame() -> Option<PhysFrame> {
+    with_frame_allocator(|frames| {
+        let frame = frames.allocate_frame()?;
+        // SAFETY: Freshly allocated physical frame is exclusively owned and identity-mapped RW+NX.
+        unsafe {
+            core::ptr::write_bytes(frame.start_address() as *mut u8, 0, PAGE_SIZE as usize);
+        }
+        Some(frame)
+    })
+}
+
+/// Return a DMA physical frame to `FRAME_ALLOCATOR` (caller must have halted device DMA first).
+pub fn free_dma_frame(frame: PhysFrame) -> Result<(), &'static str> {
+    with_frame_allocator(|frames| {
+        frames
+            .deallocate_frame(frame)
+            .map_err(|_| "failed to free DMA frame")
     })
 }
 

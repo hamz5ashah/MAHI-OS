@@ -497,6 +497,102 @@ pub fn clone_kernel_pml4_entries(src_kernel_pml4: &PageTable, dst_user_pml4: &mu
     }
 }
 
+/// Frame reclamation summary returned by `reclaim_user_address_space`.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReclaimedCounts {
+    /// Number of 4 KiB user leaf frames freed (code, rodata, data, stack).
+    pub leaf_frames: usize,
+    /// Number of 4 KiB private page-table frames freed (PT + PD + PDPT + user PML4).
+    pub table_frames: usize,
+}
+
+impl ReclaimedCounts {
+    #[inline]
+    pub const fn total(self) -> usize {
+        self.leaf_frames + self.table_frames
+    }
+}
+
+/// Walk ONLY process-private user slots `PML4[1..256]` of `user_pml4` and invoke `free_frame`
+/// on every mapped 4 KiB leaf user frame, every intermediate user `PT`/`PD`/`PDPT` frame, and
+/// finally `user_pml4` itself.
+///
+/// Strictly skips shared kernel slots `PML4[0]` and `PML4[256..512]` and any non-user entry.
+pub fn reclaim_user_address_space<M, F>(
+    mem: &M,
+    user_pml4: PhysFrame,
+    mut free_frame: F,
+) -> Result<ReclaimedCounts, PagingError>
+where
+    M: PageTableMemory,
+    F: FnMut(PhysFrame),
+{
+    let mut counts = ReclaimedCounts::default();
+
+    for pml4_idx in 1..256usize {
+        let pml4_e = mem.table_ref(user_pml4).entries[pml4_idx];
+        if !pml4_e.is_present() || !pml4_e.is_user() {
+            continue;
+        }
+        if pml4_e.is_huge() {
+            return Err(PagingError::UnexpectedHugePage((pml4_idx as u64) << 39));
+        }
+        let pdpt_frame = pml4_e.frame().ok_or(PagingError::NotMapped(0))?;
+
+        for pdpt_idx in 0..ENTRIES_PER_TABLE {
+            let pdpt_e = mem.table_ref(pdpt_frame).entries[pdpt_idx];
+            if !pdpt_e.is_present() || !pdpt_e.is_user() {
+                continue;
+            }
+            if pdpt_e.is_huge() {
+                return Err(PagingError::UnexpectedHugePage(
+                    ((pml4_idx as u64) << 39) | ((pdpt_idx as u64) << 30),
+                ));
+            }
+            let pd_frame = pdpt_e.frame().ok_or(PagingError::NotMapped(0))?;
+
+            for pd_idx in 0..ENTRIES_PER_TABLE {
+                let pd_e = mem.table_ref(pd_frame).entries[pd_idx];
+                if !pd_e.is_present() || !pd_e.is_user() {
+                    continue;
+                }
+                if pd_e.is_huge() {
+                    return Err(PagingError::UnexpectedHugePage(
+                        ((pml4_idx as u64) << 39)
+                            | ((pdpt_idx as u64) << 30)
+                            | ((pd_idx as u64) << 21),
+                    ));
+                }
+                let pt_frame = pd_e.frame().ok_or(PagingError::NotMapped(0))?;
+
+                for pt_idx in 0..ENTRIES_PER_TABLE {
+                    let pt_e = mem.table_ref(pt_frame).entries[pt_idx];
+                    if !pt_e.is_present() || !pt_e.is_user() {
+                        continue;
+                    }
+                    if let Some(leaf_frame) = pt_e.frame() {
+                        free_frame(leaf_frame);
+                        counts.leaf_frames += 1;
+                    }
+                }
+
+                free_frame(pt_frame);
+                counts.table_frames += 1;
+            }
+
+            free_frame(pd_frame);
+            counts.table_frames += 1;
+        }
+
+        free_frame(pdpt_frame);
+        counts.table_frames += 1;
+    }
+
+    free_frame(user_pml4);
+    counts.table_frames += 1;
+    Ok(counts)
+}
+
 fn ensure_next_table<M: PageTableMemory>(
     mem: &mut M,
     parent_frame: PhysFrame,
@@ -765,5 +861,50 @@ mod tests {
 
         // User mapping must NOT leak back into kernel_pml4.
         assert_eq!(translate_4k(&mem, kernel_pml4, user_code_va), Err(PagingError::NotMapped(user_code_va)));
+    }
+
+    #[test]
+    fn reclaim_user_address_space_frees_only_user_frames_and_tables() {
+        let mut mem = MockPageMemory::new(0x0010_0000);
+        let kernel_pml4 = mem.alloc_zeroed_table().unwrap();
+        let kern_va = 0x0000_0000_0020_0000u64;
+        let heap_va = 0xFFFF_A000_0000_1000u64;
+        let f_kern = PhysFrame::from_start_address(0x0020_0000).unwrap();
+        let f_heap = PhysFrame::from_start_address(0x0030_0000).unwrap();
+
+        map_4k(&mut mem, kernel_pml4, kern_va, f_kern, PagePermissions::KernelCode).unwrap();
+        map_4k(&mut mem, kernel_pml4, heap_va, f_heap, PagePermissions::KernelData).unwrap();
+        let kernel_table_count = mem.tables.len();
+
+        let proc_pml4 = mem.alloc_zeroed_table().unwrap();
+        let kernel_copy = mem.table_ref(kernel_pml4).clone();
+        clone_kernel_pml4_entries(&kernel_copy, mem.table_mut(proc_pml4));
+
+        // Map 2 user code/data frames (PML4[1]) + 2 user stack frames (PML4[127]).
+        let f_u1 = PhysFrame::from_start_address(0x0060_0000).unwrap();
+        let f_u2 = PhysFrame::from_start_address(0x0060_1000).unwrap();
+        let f_s1 = PhysFrame::from_start_address(0x0060_2000).unwrap();
+        let f_s2 = PhysFrame::from_start_address(0x0060_3000).unwrap();
+        map_4k(&mut mem, proc_pml4, 0x0000_0080_0040_0000, f_u1, PagePermissions::UserCode).unwrap();
+        map_4k(&mut mem, proc_pml4, 0x0000_0080_0040_1000, f_u2, PagePermissions::UserRoData).unwrap();
+        map_4k(&mut mem, proc_pml4, 0x0000_7FFF_F000_1000, f_s1, PagePermissions::UserData).unwrap();
+        map_4k(&mut mem, proc_pml4, 0x0000_7FFF_F000_2000, f_s2, PagePermissions::UserData).unwrap();
+
+        let user_tables_allocated = mem.tables.len() - kernel_table_count;
+        let mut freed = Vec::new();
+        let counts = reclaim_user_address_space(&mem, proc_pml4, |f| freed.push(f)).unwrap();
+
+        assert_eq!(counts.leaf_frames, 4);
+        assert_eq!(counts.table_frames, user_tables_allocated);
+        assert_eq!(freed.len(), counts.total());
+        assert!(freed.contains(&f_u1));
+        assert!(freed.contains(&f_u2));
+        assert!(freed.contains(&f_s1));
+        assert!(freed.contains(&f_s2));
+        assert!(freed.contains(&proc_pml4));
+        // Must NEVER free shared kernel leaf frames or kernel PML4!
+        assert!(!freed.contains(&f_kern));
+        assert!(!freed.contains(&f_heap));
+        assert!(!freed.contains(&kernel_pml4));
     }
 }

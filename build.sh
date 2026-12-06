@@ -287,7 +287,7 @@ finalize_iso() {
     fi
 
     mv -f "${built_iso}" "${ISO_OUTPUT}"
-    sha256sum "${ISO_OUTPUT}" > "${ISO_OUTPUT}.sha256"
+    (cd "$(dirname "${ISO_OUTPUT}")" && sha256sum "$(basename "${ISO_OUTPUT}")") > "${ISO_OUTPUT}.sha256"
 
     local iso_size
     iso_size="$(du -h "${ISO_OUTPUT}" | awk '{print $1}')"

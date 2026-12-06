@@ -298,11 +298,17 @@ extern "sysv64" fn mahi_exception_dispatch(frame_ptr: *mut ExceptionFrame) -> u6
         }
     }
 
-    // Stage 4: Fault originating in Ring 3 (`(CS & 3) == 3`) kills the user process cleanly
-    // instead of crashing the kernel.
-    if (frame.cs & 0x3) == 3 && user::is_user_process_active() {
+    // Stage 4 & Stage 5: Fault originating in Ring 3 (`(CS & 3) == 3`) kills the user process
+    // cleanly instead of crashing the kernel.
+    if (frame.cs & 0x3) == 3 {
         let cr2 = if vector == 14 { cpu::read_cr2() } else { 0 };
-        user::kill_faulting_user_process(vector, frame.error_code, cr2, frame.rip);
+        if user::is_user_process_active() {
+            user::kill_faulting_user_process(vector, frame.error_code, cr2, frame.rip);
+        }
+        if sched::current_thread_is_user() {
+            user::record_scheduled_user_fault(vector, frame.error_code, cr2, frame.rip);
+            return sched::on_thread_exit(frame_rsp);
+        }
     }
 
     serial_println!();

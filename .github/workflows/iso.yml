@@ -1,0 +1,130 @@
+name: Mahi OS ISO Build & Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke-iso:
+    name: Build Debian 12 ISO & QEMU Smoke Test (BIOS + UEFI)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Free runner disk space for Debian live-build
+        run: |
+          set -euo pipefail
+          echo "=== Disk usage before cleanup ==="
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost
+          echo "=== Disk usage after cleanup ==="
+          df -h /
+
+      - name: Build mahi.iso inside privileged Debian 12 container
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          BUILD_STATUS=0
+          docker run --rm --privileged \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            -e DEBIAN_FRONTEND=noninteractive \
+            debian:12 \
+            bash -Eeuo pipefail -c '
+              echo "=== Container OS & Mount Info ==="
+              cat /etc/os-release
+              df -h /work
+              apt-get update -qq
+              apt-get install -y --no-install-recommends \
+                live-build debootstrap squashfs-tools xorriso \
+                isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin \
+                mtools dosfstools ffmpeg imagemagick \
+                python3 python3-pil ca-certificates gnupg cpio gzip xz-utils
+              dpkg -s live-build | grep -E "^(Package|Version):"
+              ./build.sh
+              ls -lh /work/binary/live/initrd.img-* /work/mahi.iso /work/mahi.iso.sha256
+              cat /work/mahi.iso.sha256
+            ' || BUILD_STATUS=$?
+
+          # Ensure runner user can read/write logs and upload artifacts even if container exited early.
+          sudo chown -R "$(id -u):$(id -g)" logs || true
+          sudo chmod -R a+rX logs || true
+          if [[ -f mahi.iso ]]; then
+            sudo chown "$(id -u):$(id -g)" mahi.iso mahi.iso.sha256 || true
+          fi
+          exit "${BUILD_STATUS}"
+
+      - name: Install QEMU and OVMF on runner for ISO smoke tests
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+
+      - name: Run headless QEMU ISO smoke tests (BIOS and UEFI)
+        run: |
+          set -euo pipefail
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            ACCEL="KVM (/dev/kvm available)"
+            SMOKE_TIMEOUT=300
+          else
+            ACCEL="TCG software emulation (/dev/kvm unavailable; using extended timeout)"
+            SMOKE_TIMEOUT=900
+          fi
+
+          echo "================================================================"
+          echo "[CI] QEMU Accelerator : ${ACCEL}"
+          echo "[CI] Smoke Timeout    : ${SMOKE_TIMEOUT}s per firmware target"
+          echo "================================================================"
+
+          echo "--- Running Legacy BIOS (SeaBIOS) ISO smoke test ---"
+          ./scripts/smoke-test-iso.sh \
+            --iso ./mahi.iso \
+            --timeout "${SMOKE_TIMEOUT}" \
+            --log logs/smoke-test-bios.log
+
+          echo "--- Running UEFI (OVMF) ISO smoke test ---"
+          ./scripts/smoke-test-iso.sh \
+            --iso ./mahi.iso \
+            --uefi \
+            --timeout "${SMOKE_TIMEOUT}" \
+            --log logs/smoke-test-uefi.log
+
+      - name: Upload build and smoke-test logs (always)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mahi-iso-logs-${{ github.run_id }}
+          path: logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload mahi.iso and SHA256 checksum
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mahi-iso-${{ github.run_id }}
+          path: |
+            mahi.iso
+            mahi.iso.sha256
+          if-no-files-found: error
+          retention-days: 14

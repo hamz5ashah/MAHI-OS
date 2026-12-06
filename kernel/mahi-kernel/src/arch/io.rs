@@ -59,6 +59,25 @@ pub unsafe fn outl(port: u16, val: u32) {
     }
 }
 
+/// Read a 32-bit dword from x86 I/O port `port`.
+///
+/// # Safety
+/// Caller must ensure `port` is a valid 32-bit-readable hardware I/O port (e.g. PCI `0xCFC`).
+#[inline]
+pub unsafe fn inl(port: u16) -> u32 {
+    let val: u32;
+    // SAFETY: Caller upholds port validity; `in eax, dx` only reads from the port.
+    unsafe {
+        asm!(
+            "in eax, dx",
+            out("eax") val,
+            in("dx") port,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    val
+}
+
 /// Short I/O bus delay (~1 µs) by writing 0 to the traditional PC POST diagnostic port `0x80`.
 ///
 /// Used between back-to-back legacy 8259A PIC ICW writes on PC-compatible chipsets.

@@ -12,6 +12,7 @@ extern crate alloc;
 
 mod arch;
 mod boot;
+mod drivers;
 mod mm;
 mod sched;
 mod user;
@@ -335,7 +336,15 @@ extern "sysv64" fn stage3_on_guarded_stack(_arg: u64) -> ! {
         qemu_exit::exit_failure();
     }
 
-    // Clean shutdown after all Stage 1–4 self-tests passed.
+    // Stage 5: Legacy-free VirtIO 1.x block driver + POSIX ustar rootfs, full frame & page-table
+    // reclamation self-test, and Ring 3 preemptive round-robin scheduling (CR3 + TSS.RSP0).
+    cpu::disable_interrupts();
+    if let Err(msg) = user::run_stage5_selftests() {
+        serial_println!("[mahi] ERROR: Stage 5 lifecycle/storage selftest failed: {}", msg);
+        qemu_exit::exit_failure();
+    }
+
+    // Clean shutdown after all Stage 1–5 self-tests passed.
     cpu::disable_interrupts();
     serial_println!("Mahi kernel up");
     qemu_exit::exit_success()

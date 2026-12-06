@@ -42,6 +42,10 @@ REQUIRED_MARKERS = [
     "[mahi] Stage 4 Ring 3 sys_write+sys_exit verified",
     "[mahi] Stage 4 Ring 3 null-deref killed without crashing kernel",
     "[mahi] Stage 4 bad-pointer syscalls rejected with error codes",
+    "[mahi] Stage 5 VirtIO-blk+ustar rootfs mounted",
+    "[mahi-disk] Ring 3 ELF64 loaded from VirtIO-blk ustar!",
+    "[mahi] Stage 5 frame reclamation verified (cycles=8,",
+    "[mahi] Stage 5 Ring 3 preemptive scheduling verified",
     "Mahi kernel up",
 ]
 
@@ -77,6 +81,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Mahi Kernel Stage 1 QEMU/OVMF test")
     parser.add_argument("--esp-img", required=True, help="Path to FAT32 EFI System Partition image")
     parser.add_argument("--esp-dir", required=True, help="Fallback ESP directory for QEMU VVFAT")
+    parser.add_argument("--rootfs-img", required=True, help="Path to Stage 5 read-only ustar VirtIO-blk image")
     parser.add_argument("--build-dir", required=True, help="Working directory for writable OVMF VARS copy")
     parser.add_argument("--timeout", type=int, default=30, help="QEMU execution timeout in seconds")
     args = parser.parse_args()
@@ -120,6 +125,16 @@ def main() -> int:
     else:
         cmd += ["-drive", f"format=raw,file=fat:ro:{args.esp_dir}"]
 
+    rootfs_img = Path(args.rootfs_img)
+    if not rootfs_img.is_file():
+        print(f"[FAIL] Stage 5 rootfs image not found: {rootfs_img}", file=sys.stderr)
+        return 2
+    # Legacy-free modern VirtIO 1.x PCI block device (0x1AF4:0x1042, read-only)
+    cmd += [
+        "-drive", f"id=mahi_rootfs,if=none,format=raw,readonly=on,file={rootfs_img}",
+        "-device", "virtio-blk-pci,drive=mahi_rootfs,disable-legacy=on,disable-modern=off",
+    ]
+
     print(f"[qemu-test] Launching: {' '.join(cmd)}")
     try:
         proc = subprocess.run(
@@ -161,7 +176,7 @@ def main() -> int:
             print(f"[FAIL] {msg}", file=sys.stderr)
         return 1
 
-    print(f"[PASS] Mahi Kernel Stages 1-4 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
+    print(f"[PASS] Mahi Kernel Stages 1-5 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
     return 0
 
 

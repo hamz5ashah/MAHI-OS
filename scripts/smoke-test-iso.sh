@@ -214,12 +214,15 @@ qemu_cmd = [
     "-vga", "none",
 ]
 
-if os.access("/dev/kvm", os.R_OK | os.W_OK):
+kvm_enabled = os.access("/dev/kvm", os.R_OK | os.W_OK)
+if kvm_enabled:
     qemu_cmd.extend(["-enable-kvm", "-cpu", "host"])
     print("[smoke] Acceleration: KVM (-cpu host)")
 else:
     qemu_cmd.extend(["-cpu", "max"])
     print("[smoke] Acceleration: TCG software emulation (-cpu max; slower boot)")
+
+step_scale = 1.0 if kvm_enabled else 2.5
 
 if ovmf_code:
     qemu_cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}"])
@@ -238,7 +241,7 @@ results: list[tuple[str, bool, str]] = []
 
 try:
     # Step 1: Select GRUB entry #2 ("ماہی Live (Pure CLI / Headless)") once GRUB appears on serial
-    grub_match = harness.wait_for(r"GNU GRUB|Pure CLI|Use the .* keys|boot:", step_timeout=45.0)
+    grub_match = harness.wait_for(r"GNU GRUB|Pure CLI|Use the .* keys|boot:", step_timeout=45.0 * step_scale)
     if grub_match:
         print("[smoke] GRUB menu detected on serial; selecting entry #2 (Pure CLI / Headless)...")
         time.sleep(0.4)
@@ -246,7 +249,7 @@ try:
         time.sleep(0.3)
         harness.send(b"\r")      # Boot selected entry
     else:
-        print("[smoke] WARN: GRUB prompt not matched on serial within 45s; continuing to wait for login...")
+        print("[smoke] WARN: GRUB prompt not matched on serial within step timeout; continuing to wait for login...")
 
     # Step 2: Wait for serial login prompt
     login_match = harness.wait_for(r"mahi login:", step_timeout=max(60.0, timeout_sec - 60.0))
@@ -257,26 +260,26 @@ try:
 
     # Authenticate as mahi / mahi
     harness.send(b"mahi\n")
-    pw_match = harness.wait_for(r"Password:", step_timeout=20.0, start_pos=login_match.end())
+    pw_match = harness.wait_for(r"Password:", step_timeout=20.0 * step_scale, start_pos=login_match.end())
     if not pw_match:
         results.append(("mahi_auth", False, "Did not receive Password: prompt"))
         raise RuntimeError("Login failed before password prompt")
     harness.send(b"mahi\n")
 
     # Wait for zsh initialization (compinit + neofetch banner) to reach prompt before running commands
-    harness.wait_for(r"└─\$|mahi@mahi|\$\s*$", step_timeout=25.0, start_pos=pw_match.end())
-    rc, who = harness.run_cmd("WHOAMI", "id -un", step_timeout=25.0)
+    harness.wait_for(r"└─\$|mahi@mahi|\$\s*$", step_timeout=25.0 * step_scale, start_pos=pw_match.end())
+    rc, who = harness.run_cmd("WHOAMI", "id -un", step_timeout=25.0 * step_scale)
     if rc != 0 or "mahi" not in who:
         results.append(("mahi_auth", False, f"Shell login failed (rc={rc}, out={who!r})"))
         raise RuntimeError("Authenticated shell check failed")
     results.append(("mahi_auth", True, "Logged in as user 'mahi'"))
 
     # Check 1: Passwordless sudo in live session
-    rc, out = harness.run_cmd("SUDO", "sudo -n true")
+    rc, out = harness.run_cmd("SUDO", "sudo -n true", step_timeout=20.0 * step_scale)
     results.append(("live_sudo_nopasswd", rc == 0, f"sudo -n true rc={rc}"))
 
     # Check 2: UFW active with default deny incoming
-    rc, out = harness.run_cmd("UFW", "sudo -n ufw status verbose")
+    rc, out = harness.run_cmd("UFW", "sudo -n ufw status verbose", step_timeout=20.0 * step_scale)
     ufw_ok = (
         rc == 0
         and re.search(r"Status:\s+active", out, re.IGNORECASE) is not None
@@ -285,19 +288,19 @@ try:
     results.append(("ufw_default_deny", ufw_ok, " ".join(out.splitlines()[:4])[:140]))
 
     # Check 3: ssh.service disabled and inactive
-    rc_en, out_en = harness.run_cmd("SSH_EN", "systemctl is-enabled ssh.service || true")
-    rc_act, out_act = harness.run_cmd("SSH_ACT", "systemctl is-active ssh.service || true")
+    rc_en, out_en = harness.run_cmd("SSH_EN", "systemctl is-enabled ssh.service || true", step_timeout=20.0 * step_scale)
+    rc_act, out_act = harness.run_cmd("SSH_ACT", "systemctl is-active ssh.service || true", step_timeout=20.0 * step_scale)
     ssh_ok = ("disabled" in out_en) and ("inactive" in out_act)
     results.append(("ssh_disabled", ssh_ok, f"enabled={out_en.strip()!r}, active={out_act.strip()!r}"))
 
     # Check 4: root account locked
-    rc, out = harness.run_cmd("ROOT_LOCK", "sudo -n passwd -S root")
+    rc, out = harness.run_cmd("ROOT_LOCK", "sudo -n passwd -S root", step_timeout=20.0 * step_scale)
     root_ok = rc == 0 and re.search(r"^root\s+L\b", out, re.MULTILINE) is not None
     results.append(("root_locked", root_ok, out.strip()))
 
     # Check 5: mahi-lang --set ur succeeds and persists ur + RTL env
-    rc_set, out_set = harness.run_cmd("LANG_SET", "mahi-lang --set ur")
-    rc_cur, out_cur = harness.run_cmd("LANG_CUR", "mahi-lang --current && grep GTK_TEXT_DIRECTION ~/.config/mahi/lang.env")
+    rc_set, out_set = harness.run_cmd("LANG_SET", "mahi-lang --set ur", step_timeout=25.0 * step_scale)
+    rc_cur, out_cur = harness.run_cmd("LANG_CUR", "mahi-lang --current && grep GTK_TEXT_DIRECTION ~/.config/mahi/lang.env", step_timeout=20.0 * step_scale)
     lang_ok = (rc_set == 0) and (rc_cur == 0) and ("ur" in out_cur) and ('GTK_TEXT_DIRECTION="rtl"' in out_cur)
     results.append(("mahi_lang_ur", lang_ok, f"rc_set={rc_set}, state={out_cur.strip()!r}"))
 

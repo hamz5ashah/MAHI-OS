@@ -19,4 +19,6 @@ pub mod sched;
 pub mod security;
 pub mod serial_regs;
 pub mod syscall;
+pub mod tar;
 pub mod uefi_abi;
+pub mod virtio;

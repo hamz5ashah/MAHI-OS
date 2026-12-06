@@ -17,13 +17,17 @@ BUILD_DIR    := build
 ESP_DIR      := $(BUILD_DIR)/esp
 BOOT_EFI     := $(ESP_DIR)/EFI/BOOT/BOOTX64.EFI
 ESP_IMG      := $(BUILD_DIR)/mahi-esp.img
+ROOTFS_IMG   := $(BUILD_DIR)/mahi-rootfs.img
 QEMU_TIMEOUT ?= 30
 
-.PHONY: all build test qemu check clean
+.PHONY: all build rootfs test qemu check clean
 
 all: build
 
-build:
+rootfs:
+	python3 scripts/build-rootfs.py --out $(ROOTFS_IMG)
+
+build: rootfs
 	cargo build --manifest-path Cargo.toml -p mahi-kernel --target $(TARGET) $(CARGO_FLAGS)
 	mkdir -p $(ESP_DIR)/EFI/BOOT
 	cp $(EFI_BIN) $(BOOT_EFI)
@@ -42,6 +46,7 @@ qemu: build
 	python3 scripts/run-qemu-test.py \
 		--esp-img $(ESP_IMG) \
 		--esp-dir $(ESP_DIR) \
+		--rootfs-img $(ROOTFS_IMG) \
 		--build-dir $(BUILD_DIR) \
 		--timeout $(QEMU_TIMEOUT)
 

@@ -8,12 +8,13 @@ use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use mahi_arch::apic::vectors as apic_vec;
 use mahi_arch::gdt::{selectors, GdtTable, Tss64};
 use mahi_arch::idt::{exception_name, GateType, IdtTable};
 use mahi_arch::paging::PageFaultError;
 
-use crate::arch::{cpu, qemu_exit};
-use crate::serial_println;
+use crate::arch::{apic, cpu, qemu_exit};
+use crate::{sched, serial_println};
 
 /// Single-threaded boot-time static cell initialized once on the BSP with interrupts disabled.
 #[repr(transparent)]
@@ -129,10 +130,15 @@ global_asm!(
     "ISR_ERR   29",
     "ISR_ERR   30",
     "ISR_NOERR 31",
+    // Stage 3 hardware & scheduler vectors:
+    "ISR_NOERR 32",  // 0x20: LAPIC Periodic Timer IRQ
+    "ISR_NOERR 129", // 0x81: Cooperative yield_now()
+    "ISR_NOERR 130", // 0x82: Kernel thread exit
+    "ISR_NOERR 255", // 0xFF: LAPIC Spurious Interrupt Vector
 
     "mahi_isr_default:",
     "    push 0",
-    "    push 255",
+    "    push 254",
     "    jmp mahi_common_isr_stub",
 
     "mahi_common_isr_stub:",
@@ -153,10 +159,12 @@ global_asm!(
     "    push r15",
     // Stack alignment: CPU aligned RSP to 16 before pushing 5 qwords (40B) + error (8B)
     // + vector (8B) + 15 GPRs (120B) = 176 bytes (176 % 16 == 0).
-    // Calling an `extern \"sysv64\"` Rust handler passes `&mut ExceptionFrame` in `rdi`.
+    // Calling `mahi_exception_dispatch(&mut ExceptionFrame) -> u64` passes frame RSP in `rdi`
+    // and returns the frame RSP to restore in `rax` (either unchanged or next thread's stack).
     "    mov rdi, rsp",
     "    cld",
     "    call {dispatch}",
+    "    mov rsp, rax",
     "    pop r15",
     "    pop r14",
     "    pop r13",
@@ -212,17 +220,44 @@ global_asm!(
     "    .quad mahi_isr_30",
     "    .quad mahi_isr_31",
     "    .quad mahi_isr_default",
+    "    .quad mahi_isr_32",
+    "    .quad mahi_isr_129",
+    "    .quad mahi_isr_130",
+    "    .quad mahi_isr_255",
     ".text",
     dispatch = sym mahi_exception_dispatch,
 );
 
 extern "C" {
-    static mahi_isr_stub_table: [u64; 33];
+    static mahi_isr_stub_table: [u64; 37];
 }
 
-/// Rust exception dispatcher invoked by `mahi_common_isr_stub`.
-extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) {
+/// Rust exception & IRQ dispatcher invoked by `mahi_common_isr_stub`.
+/// Returns the saved `ExceptionFrame` stack pointer (`RSP`) to restore on `iretq`.
+extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) -> u64 {
+    let frame_rsp = frame as *mut ExceptionFrame as u64;
     let vector = frame.vector as u8;
+
+    // Stage 3: LAPIC Periodic Timer IRQ (0x20) — acknowledge EOI before switching stacks!
+    if vector == apic_vec::LAPIC_TIMER {
+        apic::lapic_eoi();
+        return sched::on_timer_irq(frame_rsp);
+    }
+
+    // Stage 3: Cooperative yield_now() (`int 0x81`).
+    if vector == apic_vec::COOP_YIELD {
+        return sched::on_coop_yield(frame_rsp);
+    }
+
+    // Stage 3: Kernel thread exit (`int 0x82`).
+    if vector == apic_vec::THREAD_EXIT {
+        return sched::on_thread_exit(frame_rsp);
+    }
+
+    // Stage 3: LAPIC Spurious Interrupt Vector (0xFF) — MUST NOT send EOI (Intel SDM §10.9).
+    if vector == apic_vec::LAPIC_SPURIOUS {
+        return frame_rsp;
+    }
 
     if vector == 3 {
         let count = BREAKPOINT_HITS.fetch_add(1, Ordering::AcqRel) + 1;
@@ -233,7 +268,7 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) {
             frame.rip,
             frame.cs
         );
-        return;
+        return frame_rsp;
     }
 
     if vector == 14 && PF_PROBE_ARMED.load(Ordering::Acquire) {
@@ -246,7 +281,7 @@ extern "sysv64" fn mahi_exception_dispatch(frame: &mut ExceptionFrame) {
             PF_PROBE_ERROR_CODE.store(frame.error_code, Ordering::Release);
             PF_PROBE_CAUGHT.store(true, Ordering::Release);
             frame.rip = recover;
-            return;
+            return frame_rsp;
         }
     }
 
@@ -347,6 +382,39 @@ pub fn init_tables() {
                 0,
             );
         }
+        // Install dedicated Stage 3 hardware & scheduler interrupt gates.
+        idt.set_gate(
+            apic_vec::LAPIC_TIMER,
+            mahi_isr_stub_table[33],
+            selectors::KERNEL_CODE,
+            0,
+            GateType::Interrupt,
+            0,
+        );
+        idt.set_gate(
+            apic_vec::COOP_YIELD,
+            mahi_isr_stub_table[34],
+            selectors::KERNEL_CODE,
+            0,
+            GateType::Interrupt,
+            0,
+        );
+        idt.set_gate(
+            apic_vec::THREAD_EXIT,
+            mahi_isr_stub_table[35],
+            selectors::KERNEL_CODE,
+            0,
+            GateType::Interrupt,
+            0,
+        );
+        idt.set_gate(
+            apic_vec::LAPIC_SPURIOUS,
+            mahi_isr_stub_table[36],
+            selectors::KERNEL_CODE,
+            0,
+            GateType::Interrupt,
+            0,
+        );
         let idt_ptr = idt.pointer();
         cpu::load_idt(&idt_ptr);
     }

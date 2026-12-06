@@ -252,8 +252,8 @@ configure_live_build() {
         --binary-images iso-hybrid \
         --bootloaders "grub-pc,grub-efi" \
         --debian-installer none \
-        --iso-application "ماہی" \
-        --iso-publisher "ماہی" \
+        --iso-application "Mahi" \
+        --iso-publisher "Mahi" \
         --iso-volume "MAHI_LIVE" \
         --image-name "mahi" \
         --bootappend-live "boot=live components hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us quiet splash systemd.unit=graphical.target" \

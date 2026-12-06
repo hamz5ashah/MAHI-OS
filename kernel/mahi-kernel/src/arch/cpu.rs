@@ -22,6 +22,87 @@ pub fn disable_interrupts() {
     }
 }
 
+/// Enable maskable hardware interrupts (`STI`).
+///
+/// # Safety
+/// Caller must ensure IDT handlers, PIC/APIC routing, and stack state are initialized.
+#[inline]
+pub unsafe fn enable_interrupts() {
+    unsafe {
+        asm!("sti", options(nomem, nostack));
+    }
+}
+
+/// Returns true if `RFLAGS.IF` (bit 9) is currently set.
+#[inline]
+pub fn interrupts_enabled() -> bool {
+    let rflags: u64;
+    // SAFETY: `pushfq; pop` reads architectural RFLAGS without side effects.
+    unsafe {
+        asm!("pushfq; pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    (rflags & (1 << 9)) != 0
+}
+
+/// Execute `f` with maskable hardware interrupts disabled, restoring prior `IF` state afterward.
+#[inline]
+pub fn without_interrupts<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    let was_enabled = interrupts_enabled();
+    if was_enabled {
+        disable_interrupts();
+    }
+    let out = f();
+    if was_enabled {
+        // SAFETY: Re-enabling IF restores the exact state that was active before entering.
+        unsafe {
+            enable_interrupts();
+        }
+    }
+    out
+}
+
+/// Execute a single `HLT` instruction to sleep until the next unmasked interrupt arrives.
+#[inline]
+pub fn halt_once() {
+    // SAFETY: `HLT` in Ring 0 halts cleanly until the next interrupt.
+    unsafe {
+        asm!("hlt", options(nomem, nostack, preserves_flags));
+    }
+}
+
+/// Pivot execution onto a freshly mapped guarded kernel stack (`new_stack_top`) and invoke
+/// `entry(arg)` without ever returning to the previous stack.
+///
+/// # Safety
+/// - `new_stack_top` must be 16-byte aligned and point to the exclusive top of a valid,
+///   mapped, writable Ring-0 stack region.
+/// - Must be called with interrupts disabled (`IF = 0`).
+pub unsafe fn pivot_to_guarded_stack(
+    new_stack_top: u64,
+    entry: extern "sysv64" fn(u64) -> !,
+    arg: u64,
+) -> ! {
+    let aligned_top = new_stack_top & !0xFu64;
+    unsafe {
+        asm!(
+            "mov rsp, {top}",
+            "xor rbp, rbp",
+            "mov rdi, {arg}",
+            "call {entry}",
+            "2: cli",
+            "hlt",
+            "jmp 2b",
+            top = in(reg) aligned_top,
+            entry = in(reg) entry,
+            arg = in(reg) arg,
+            options(noreturn),
+        );
+    }
+}
+
 /// Disable interrupts and halt the CPU forever (`CLI; HLT` loop).
 pub fn halt_forever() -> ! {
     disable_interrupts();

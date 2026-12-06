@@ -30,6 +30,12 @@ REQUIRED_MARKERS = [
     "[mahi] Stage 2 paging: loaded Mahi CR3=",
     "[mahi] Stage 2 guard/W^X hardware #PF selftest passed",
     "[mahi] Stage 2 kernel heap verified",
+    "[mahi] Stage 3 guarded stack active",
+    "[mahi] Stage 3 ACPI: RSDP rev=",
+    "[mahi] Stage 3 APIC: 8259 PIC disabled, LAPIC enabled",
+    "[mahi] Stage 3 timer: PIT-calibrated LAPIC periodic IRQ verified",
+    "[mahi] Stage 3 cooperative threads verified",
+    "[mahi] Stage 3 preemptive round-robin verified",
     "Mahi kernel up",
 ]
 
@@ -149,7 +155,7 @@ def main() -> int:
             print(f"[FAIL] {msg}", file=sys.stderr)
         return 1
 
-    print(f"[PASS] Mahi Kernel Stages 1 & 2 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
+    print(f"[PASS] Mahi Kernel Stages 1-3 verified in QEMU/OVMF (exit={proc.returncode}, all {len(REQUIRED_MARKERS)} markers matched).")
     return 0
 
 

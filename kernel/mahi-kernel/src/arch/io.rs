@@ -58,3 +58,15 @@ pub unsafe fn outl(port: u16, val: u32) {
         );
     }
 }
+
+/// Short I/O bus delay (~1 µs) by writing 0 to the traditional PC POST diagnostic port `0x80`.
+///
+/// Used between back-to-back legacy 8259A PIC ICW writes on PC-compatible chipsets.
+///
+/// # Safety
+/// Caller must be running on an x86 PC-compatible platform where port `0x80` is a harmless POST port.
+#[inline]
+pub unsafe fn io_wait() {
+    // SAFETY: Port 0x80 is the standard x86 diagnostic/delay port.
+    unsafe { outb(0x80, 0) }
+}

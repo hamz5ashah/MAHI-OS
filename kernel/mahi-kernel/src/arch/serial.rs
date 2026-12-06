@@ -109,7 +109,9 @@ impl Write for SerialWriter {
 }
 
 pub fn _print(args: fmt::Arguments<'_>) {
-    let _ = SerialWriter.write_fmt(args);
+    crate::arch::cpu::without_interrupts(|| {
+        let _ = SerialWriter.write_fmt(args);
+    });
 }
 
 #[macro_export]

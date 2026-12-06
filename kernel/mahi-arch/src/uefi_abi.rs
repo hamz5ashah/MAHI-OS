@@ -127,6 +127,49 @@ pub const EFI_LOADED_IMAGE_PROTOCOL_GUID: Guid = Guid {
     data4: [0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
 };
 
+/// `EFI_ACPI_20_TABLE_GUID` = `{8868E871-E4F1-11D3-BC22-0080C73C8881}`
+/// (UEFI 2.10 Section 4.6.1, ACPI 2.0+ RSDP).
+pub const EFI_ACPI_20_TABLE_GUID: Guid = Guid {
+    data1: 0x8868_E871,
+    data2: 0xE4F1,
+    data3: 0x11D3,
+    data4: [0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81],
+};
+
+/// `ACPI_TABLE_GUID` = `{EB9D2D30-2D88-11D3-9A16-0090273FC14D}`
+/// (UEFI 2.10 Section 4.6.1, legacy ACPI 1.0 RSDP fallback).
+pub const ACPI_TABLE_GUID: Guid = Guid {
+    data1: 0xEB9D_2D30,
+    data2: 0x2D88,
+    data3: 0x11D3,
+    data4: [0x9A, 0x16, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0x4D],
+};
+
+/// `EFI_CONFIGURATION_TABLE` (UEFI 2.10 Section 4.6, 24 bytes on x64).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ConfigurationTable {
+    pub vendor_guid: Guid,
+    pub vendor_table: *mut c_void,
+}
+
+/// Search UEFI Configuration Table entries for ACPI RSDP, preferring ACPI 2.0+ over ACPI 1.0.
+pub fn find_acpi_rsdp(entries: &[ConfigurationTable]) -> Option<u64> {
+    let mut legacy_v1: Option<u64> = None;
+    for entry in entries {
+        if entry.vendor_table.is_null() {
+            continue;
+        }
+        if entry.vendor_guid == EFI_ACPI_20_TABLE_GUID {
+            return Some(entry.vendor_table as u64);
+        }
+        if entry.vendor_guid == ACPI_TABLE_GUID && legacy_v1.is_none() {
+            legacy_v1 = Some(entry.vendor_table as u64);
+        }
+    }
+    legacy_v1
+}
+
 /// `EFI_LOADED_IMAGE_PROTOCOL` (UEFI 2.10 Section 9.1, x64 layout verified against EDK II `LoadedImage.h`).
 #[repr(C)]
 pub struct LoadedImageProtocol {
@@ -495,6 +538,11 @@ mod tests {
         assert_eq!(offset_of!(BootServices, set_watchdog_timer), 0x100);
         assert_eq!(size_of::<BootServices>(), 0x178);
 
+        // UEFI 2.10 Section 4.6 (`EFI_CONFIGURATION_TABLE`, x64)
+        assert_eq!(size_of::<ConfigurationTable>(), 24);
+        assert_eq!(offset_of!(ConfigurationTable, vendor_guid), 0x00);
+        assert_eq!(offset_of!(ConfigurationTable, vendor_table), 0x10);
+
         // UEFI 2.10 Section 9.1 (`EFI_LOADED_IMAGE_PROTOCOL`, x64)
         assert_eq!(size_of::<Guid>(), 16);
         assert_eq!(offset_of!(LoadedImageProtocol, image_base), 0x40);
@@ -505,6 +553,23 @@ mod tests {
         assert_eq!(size_of::<MemoryDescriptor>(), 40);
         assert_eq!(offset_of!(MemoryDescriptor, physical_start), 8);
         assert_eq!(offset_of!(MemoryDescriptor, number_of_pages), 24);
+    }
+
+    #[test]
+    fn finds_acpi_20_rsdp_before_legacy_acpi_10() {
+        let entries = [
+            ConfigurationTable {
+                vendor_guid: ACPI_TABLE_GUID,
+                vendor_table: 0x000F_0000 as *mut c_void,
+            },
+            ConfigurationTable {
+                vendor_guid: EFI_ACPI_20_TABLE_GUID,
+                vendor_table: 0x07FE_0000 as *mut c_void,
+            },
+        ];
+        assert_eq!(find_acpi_rsdp(&entries), Some(0x07FE_0000));
+        assert_eq!(find_acpi_rsdp(&entries[..1]), Some(0x000F_0000));
+        assert_eq!(find_acpi_rsdp(&[]), None);
     }
 
     #[test]

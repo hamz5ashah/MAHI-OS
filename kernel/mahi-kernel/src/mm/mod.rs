@@ -43,9 +43,19 @@ const MAX_IDENTITY_DESCRIPTOR_BYTES: u64 = 16 * 1024 * 1024;
 /// Upper physical address bound for Stage 2 identity mapping (matches 1 GiB frame tracker).
 const MAX_IDENTITY_PHYS_ADDR: u64 = (FRAME_BITMAP_WORDS as u64) * 64 * PAGE_SIZE;
 
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Base virtual address for dynamically allocated guarded kernel worker thread stacks.
+/// Each slot reserves 128 KiB (4 KiB lower guard + usable pages + 4 KiB upper guard + slack).
+const THREAD_STACK_POOL_BASE: u64 = 0xFFFF_9000_0010_0000;
+const THREAD_STACK_SLOT_STRIDE: u64 = 128 * 1024;
+
+static ACTIVE_PML4_PHYS: AtomicU64 = AtomicU64::new(0);
+static NEXT_THREAD_STACK_VA: AtomicU64 = AtomicU64::new(THREAD_STACK_POOL_BASE);
+
 struct BootFrameCell(UnsafeCell<BitmapFrameAllocator<FRAME_BITMAP_WORDS>>);
 
-// SAFETY: Accessed strictly on the BSP during single-core Stage 2 bring-up with IF=0.
+// SAFETY: Accessed strictly on the BSP with interrupts disabled (`without_interrupts` / Stage 2 IF=0).
 unsafe impl Sync for BootFrameCell {}
 
 static FRAME_ALLOCATOR: BootFrameCell =
@@ -331,6 +341,7 @@ pub unsafe fn init_stage2(boot: &BootInfo) -> Result<Stage2Summary, MemoryInitEr
     if (cpu::read_cr3() & !0xFFF) != pml4_frame.start_address() {
         return Err(MemoryInitError::Cr3VerificationFailed);
     }
+    ACTIVE_PML4_PHYS.store(pml4_frame.start_address(), Ordering::Release);
 
     serial_println!(
         "[mahi] Stage 2 paging: loaded Mahi CR3={:#x} (4-level, {} PE sections W^X: .text=RX, .rdata=RO+NX, .data=RW+NX, null+stack+heap guards unmapped)",
@@ -425,4 +436,108 @@ fn run_heap_selftest(expected_total: usize) -> Result<(), MemoryInitError> {
         return Err(MemoryInitError::HeapSelftestFailed);
     }
     Ok(())
+}
+
+/// Identity-map a single 4 KiB physical MMIO page with strong uncacheable (`KernelMmio`: RW+NX+PCD+PWT)
+/// permissions in Mahi's active 4-level page tables (required for LAPIC/IOAPIC per Intel SDM §10.4.1).
+pub fn map_identity_mmio_page(phys_addr: u64) -> Result<(), PagingError> {
+    let page_phys = phys_addr & !(PAGE_SIZE - 1);
+    let pml4_phys = ACTIVE_PML4_PHYS.load(Ordering::Acquire);
+    if pml4_phys == 0 {
+        return Err(PagingError::NotMapped(page_phys));
+    }
+    let pml4 = PhysFrame::from_start_address(pml4_phys)
+        .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
+    let target_frame = PhysFrame::from_start_address(page_phys)
+        .map_err(|_| PagingError::MisalignedAddress(page_phys))?;
+
+    cpu::without_interrupts(|| {
+        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
+        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+        let mut pt_mem = IdentityPageTableMemory { frames };
+        map_or_update_4k(
+            &mut pt_mem,
+            pml4,
+            page_phys,
+            target_frame,
+            PagePermissions::KernelMmio,
+        )?;
+        cpu::invlpg(page_phys);
+        Ok(())
+    })
+}
+
+/// Ensure a physical byte range `[phys_addr, phys_addr + len)` (e.g. ACPI tables) is identity-mapped
+/// read-only+NX if not already present in Mahi's active page tables.
+pub fn ensure_identity_ro_mapped(phys_addr: u64, len: usize) -> Result<(), PagingError> {
+    if len == 0 {
+        return Ok(());
+    }
+    let pml4_phys = ACTIVE_PML4_PHYS.load(Ordering::Acquire);
+    if pml4_phys == 0 {
+        return Err(PagingError::NotMapped(phys_addr));
+    }
+    let pml4 = PhysFrame::from_start_address(pml4_phys)
+        .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
+    let start = phys_addr & !(PAGE_SIZE - 1);
+    let end = (phys_addr.saturating_add(len as u64) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+
+    cpu::without_interrupts(|| {
+        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
+        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+        let mut pt_mem = IdentityPageTableMemory { frames };
+        let mut addr = start;
+        while addr < end {
+            if translate_4k(&pt_mem, pml4, addr).is_err() {
+                let frame = PhysFrame::from_start_address(addr)
+                    .map_err(|_| PagingError::MisalignedAddress(addr))?;
+                map_or_update_4k(
+                    &mut pt_mem,
+                    pml4,
+                    addr,
+                    frame,
+                    PagePermissions::KernelRoData,
+                )?;
+                cpu::invlpg(addr);
+            }
+            addr += PAGE_SIZE;
+        }
+        Ok(())
+    })
+}
+
+/// Allocate and map a new guarded kernel thread stack (`usable_pages` RW+NX pages flanked by
+/// unmapped lower and upper 4 KiB guard pages).
+pub fn alloc_guarded_thread_stack(usable_pages: usize) -> Result<GuardedRegion, PagingError> {
+    if usable_pages == 0 || usable_pages > 28 {
+        return Err(PagingError::MisalignedAddress(usable_pages as u64));
+    }
+    let pml4_phys = ACTIVE_PML4_PHYS.load(Ordering::Acquire);
+    if pml4_phys == 0 {
+        return Err(PagingError::NotMapped(0));
+    }
+    let pml4 = PhysFrame::from_start_address(pml4_phys)
+        .map_err(|_| PagingError::MisalignedAddress(pml4_phys))?;
+    let base_va = NEXT_THREAD_STACK_VA.fetch_add(THREAD_STACK_SLOT_STRIDE, Ordering::AcqRel);
+
+    cpu::without_interrupts(|| {
+        // SAFETY: Single-core BSP with IF=0 guarantees exclusive access to FRAME_ALLOCATOR and PML4.
+        let frames = unsafe { &mut *FRAME_ALLOCATOR.0.get() };
+        let mut pt_mem = IdentityPageTableMemory { frames };
+        let region = map_guarded_region(
+            &mut pt_mem,
+            pml4,
+            base_va,
+            usable_pages,
+            PagePermissions::KernelData,
+            true,
+            |m| m.frames.allocate_frame(),
+        )?;
+        let mut va = region.usable_start_va;
+        while va < region.usable_end_va {
+            cpu::invlpg(va);
+            va += PAGE_SIZE;
+        }
+        Ok(region)
+    })
 }

@@ -10,9 +10,9 @@ use core::ffi::c_void;
 use core::ptr;
 
 use mahi_arch::uefi_abi::{
-    summarize_memory_map, Handle, LoadedImageProtocol, MemoryMapError, MemoryMapSummary, Status,
-    SystemTable, EFI_BOOT_SERVICES_SIGNATURE, EFI_LOADED_IMAGE_PROTOCOL_GUID,
-    EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
+    find_acpi_rsdp, summarize_memory_map, ConfigurationTable, Handle, LoadedImageProtocol,
+    MemoryMapError, MemoryMapSummary, Status, SystemTable, EFI_BOOT_SERVICES_SIGNATURE,
+    EFI_LOADED_IMAGE_PROTOCOL_GUID, EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
 };
 
 use crate::arch::cpu;
@@ -37,6 +37,7 @@ pub struct BootInfo {
     pub firmware_revision: u32,
     pub kernel_image_base: u64,
     pub kernel_image_size: u64,
+    pub acpi_rsdp_addr: Option<u64>,
     pub descriptor_size: usize,
     pub descriptor_version: u32,
     pub memory_map_bytes: usize,
@@ -118,6 +119,18 @@ pub unsafe fn exit_uefi_boot_services(
 
     let uefi_revision = st.hdr.revision;
     let firmware_revision = st.firmware_revision;
+
+    // Locate ACPI RSDP physical address from EFI_SYSTEM_TABLE.ConfigurationTable (UEFI 2.10 §4.6).
+    let acpi_rsdp_addr = if !st.configuration_table.is_null() && st.number_of_table_entries > 0 {
+        let count = st.number_of_table_entries.min(256);
+        // SAFETY: Validated `SystemTable` supplies `number_of_table_entries` `EFI_CONFIGURATION_TABLE` structs.
+        let entries = unsafe {
+            core::slice::from_raw_parts(st.configuration_table as *const ConfigurationTable, count)
+        };
+        find_acpi_rsdp(entries)
+    } else {
+        None
+    };
 
     // Query EFI_LOADED_IMAGE_PROTOCOL (UEFI 2.10 Section 9.1) to capture our exact PE image
     // physical base and size for Stage 2 frame reservation and strict W^X section mapping.
@@ -207,6 +220,7 @@ pub unsafe fn exit_uefi_boot_services(
         firmware_revision,
         kernel_image_base,
         kernel_image_size,
+        acpi_rsdp_addr,
         descriptor_size: final_desc_size,
         descriptor_version: final_desc_ver,
         memory_map_bytes: final_map_len,

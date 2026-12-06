@@ -263,8 +263,8 @@ try:
         raise RuntimeError("Login failed before password prompt")
     harness.send(b"mahi\n")
 
-    # Wait briefly for zsh init, then confirm shell command execution
-    time.sleep(2.0)
+    # Wait for zsh initialization (compinit + neofetch banner) to reach prompt before running commands
+    harness.wait_for(r"└─\$|mahi@mahi|\$\s*$", step_timeout=25.0, start_pos=pw_match.end())
     rc, who = harness.run_cmd("WHOAMI", "id -un", step_timeout=25.0)
     if rc != 0 or "mahi" not in who:
         results.append(("mahi_auth", False, f"Shell login failed (rc={rc}, out={who!r})"))

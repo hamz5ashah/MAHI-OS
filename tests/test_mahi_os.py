@@ -82,16 +82,30 @@ class TestNoAIRegression(unittest.TestCase):
             r"|MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API|ai\.studio|AI Studio|AI agent",
             re.IGNORECASE,
         )
-        targets = [
+        required_root_files = [
             ROOT / "build.sh",
             ROOT / "README.md",
             ROOT / "README-MAHI-OS.md",
             ROOT / "metadata.json",
             ROOT / "package.json",
-            *(p for p in [ROOT / ".env.example"] if p.exists()),
-            *(p for p in (ROOT / "config").rglob("*") if p.is_file()),
-            *(p for p in (ROOT / "scripts").rglob("*") if p.is_file()),
+            ROOT / ".env.example",
+            ROOT / "vite.config.ts",
         ]
+        for path in required_root_files:
+            self.assertTrue(
+                path.is_file(),
+                f"Expected root file missing from scan workspace (cannot silently skip): {path.relative_to(ROOT)}",
+            )
+
+        targets = [
+            *required_root_files,
+            *(sorted(p for p in (ROOT / "config").rglob("*") if p.is_file())),
+            *(sorted(p for p in (ROOT / "scripts").rglob("*") if p.is_file())),
+        ]
+        print(
+            f"\n[NoAI-Scan] Scanning {len(targets)} files "
+            f"(required root files: {', '.join(p.name for p in required_root_files)})"
+        )
         for path in targets:
             try:
                 text = path.read_text(encoding="utf-8")
@@ -190,11 +204,19 @@ class TestSyntaxAndSchemas(unittest.TestCase):
                     "@INITRD_LIVE@",
                     "findiso=${iso_path}",
                     'if [ "${grub_platform}" = "efi" ]',
+                    "insmod serial",
+                    "terminal_output gfxterm",
                     "serial --unit=0 --speed=115200",
                     "terminal_input --append serial",
                     "terminal_output --append serial",
+                    "/boot/grub/i386-pc/unicode.pf2",
                 ):
                     self.assertIn(expected, grub_cfg)
+                # Ensure gfxterm switches off console BEFORE serial is appended (prevents hidden/garbled screen)
+                self.assertLess(
+                    grub_cfg.index("terminal_output gfxterm"),
+                    grub_cfg.index("terminal_output --append serial"),
+                )
                 self.assertNotIn("linux /live/vmlinuz ", grub_cfg)
                 self.assertNotIn("initrd /live/initrd.img", grub_cfg)
 

@@ -124,3 +124,48 @@ sudo dd if=mahi.iso of=/dev/sdX bs=4M status=progress oflag=sync
   - `python3 -m pytest tests -v` — Runs syntax, schema, no-AI regression, bootloader, Calamares, tri-lingual, hardening, and `burp-cli` checks.
   - `./scripts/smoke-test-iso.sh --iso ./mahi.iso` — Headless QEMU runtime assertion suite against a built `mahi.iso` (exits 0/1 for CI).
   - `make -C kernel check` — Builds and runs the experimental Rust `no_std` kernel host unit tests and QEMU/OVMF serial boot test.
+
+---
+
+## 6. First Real Build Checklist (Debian 12/13 KVM Host)
+
+Run these commands in order on a **Debian 12 (`bookworm`) or Debian 13 (`trixie`)** machine with KVM (`/dev/kvm`) and at least **25 GB free disk space**:
+
+```bash
+# 1. Confirm host distro, KVM device, and required tools
+grep -E '^(PRETTY_NAME|VERSION_CODENAME)=' /etc/os-release
+ls -l /dev/kvm
+lb --version
+
+# 2. Run static repo & package-index preflight checks (fast, no root needed)
+python3 -m pytest tests -v -s
+python3 scripts/verify-bookworm-packages.py
+
+# 3. Build mahi.iso (logs every step under logs/)
+sudo ./build.sh
+
+# 4. Inspect initrd size (confirm Plymouth video frames did not bloat initrd)
+ls -lh binary/live/initrd.img-* mahi.iso
+cat logs/build-summary.txt
+
+# 5. Run headless QEMU/KVM smoke tests (Legacy BIOS + UEFI)
+./scripts/smoke-test-iso.sh --iso ./mahi.iso --timeout 240 --log logs/smoke-test-bios.log
+./scripts/smoke-test-iso.sh --iso ./mahi.iso --uefi --timeout 240 --log logs/smoke-test-uefi.log
+
+# 6. Optional interactive GUI + Calamares disk install verification
+./run-qemu.sh
+```
+
+### Expected Passing Output
+- `pytest tests`: all tests pass and `[NoAI-Scan]` prints every scanned required root file (`.env.example`, `vite.config.ts`, `README.md`, `README-MAHI-OS.md`, `metadata.json`, `package.json`, `build.sh`).
+- `verify-bookworm-packages.py`: `All 146 packages verified present in Debian 12 (bookworm).`
+- `sudo ./build.sh`: exits `0`, produces `./mahi.iso` and `logs/build-summary.txt` with SHA256 checksum.
+- `smoke-test-iso.sh` (both BIOS and UEFI): prints `[PASS]` for `LOGIN`, `WHOAMI`, `SUDO_NOPASSWD`, `ROOT_LOCKED`, `SSH_DISABLED`, `UFW_ACTIVE_DENY`, and `MAHI_LANG_UR`, and exits `0`.
+
+### Logs to Send Back If Anything Fails
+Attach or paste these exact files from `logs/`:
+1. `logs/build-summary.txt` (if build completed)
+2. `logs/latest.log` (or the last ~200 lines of whichever `logs/step-0X-*.log` failed)
+3. `logs/smoke-test-bios.log` and `logs/smoke-test-uefi.log` (if a QEMU smoke test failed)
+4. Output of `ls -lh binary/live/initrd.img-*` (if Plymouth boot or initramfs generation failed)
+

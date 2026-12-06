@@ -10,6 +10,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use mahi_arch::heap::{FreeListHeap, HeapError, HeapStats};
 
+use crate::arch::cpu;
+
 struct InnerHeap {
     base_va: usize,
     engine: FreeListHeap,
@@ -20,8 +22,8 @@ pub struct KernelGlobalAllocator {
     inner: UnsafeCell<InnerHeap>,
 }
 
-// SAFETY: Access to `inner` is serialized by `self.lock` (single-core IF=0 in Stage 2,
-// spinlock-safe for future SMP stages).
+// SAFETY: Access to `inner` is serialized by `self.lock` under `cpu::without_interrupts`
+// (IRQ-safe on single-core Stage 3 preemption and spinlock-safe for future SMP stages).
 unsafe impl Sync for KernelGlobalAllocator {}
 
 impl KernelGlobalAllocator {
@@ -37,17 +39,19 @@ impl KernelGlobalAllocator {
 
     #[inline]
     fn with_lock<R>(&self, f: impl FnOnce(&mut InnerHeap) -> R) -> R {
-        while self
-            .lock
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            core::hint::spin_loop();
-        }
-        // SAFETY: Spinlock held exclusively by this caller.
-        let result = f(unsafe { &mut *self.inner.get() });
-        self.lock.store(false, Ordering::Release);
-        result
+        cpu::without_interrupts(|| {
+            while self
+                .lock
+                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
+                core::hint::spin_loop();
+            }
+            // SAFETY: Spinlock held exclusively with local IRQs masked.
+            let result = f(unsafe { &mut *self.inner.get() });
+            self.lock.store(false, Ordering::Release);
+            result
+        })
     }
 
     /// Initialize the global kernel heap over a mapped RW+NX virtual arena `[base_va, base_va + size)`.

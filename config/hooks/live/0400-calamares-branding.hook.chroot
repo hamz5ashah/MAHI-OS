@@ -168,4 +168,98 @@ PYEOF
     fi
 fi
 
+# 4. Ensure Calamares-created users on installed disks inherit `wireshark` and `docker`
+#    group membership (Debian 12 calamares-settings-debian 12.0.9 users.conf omits both,
+#    so after `removeuser` removes live `mahi`, newly installed users would otherwise
+#    lack non-root `ws-cap`/dumpcap and `docker` permissions).
+#    Only add groups that actually exist in /etc/group (so Calamares's `usermod -aG`
+#    never fails on custom builds), preserving existing entries and YAML indentation.
+CALAMARES_USERS_CONF="/etc/calamares/modules/users.conf"
+if [[ -f "${CALAMARES_USERS_CONF}" ]]; then
+    EXTRA_GROUPS=()
+    for grp in wireshark docker; do
+        if getent group "${grp}" >/dev/null 2>&1; then
+            EXTRA_GROUPS+=("${grp}")
+        else
+            echo "[Hook 0400] warning: group '${grp}' not found in /etc/group; skipping in users.conf"
+        fi
+    done
+
+    if [[ "${#EXTRA_GROUPS[@]}" -gt 0 ]]; then
+        python3 - "${CALAMARES_USERS_CONF}" "${EXTRA_GROUPS[@]}" <<'PYEOF' || echo "[Hook 0400]   warning: failed to patch users.conf, leaving as-is"
+import re
+import sys
+
+path = sys.argv[1]
+extra_groups = sys.argv[2:]
+
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+dg_idx = None
+for i, line in enumerate(lines):
+    if re.match(r"^defaultGroups:\s*(?:#.*)?$", line):
+        dg_idx = i
+        break
+
+if dg_idx is None:
+    print("[Hook 0400] warning: 'defaultGroups:' section not found in users.conf; leaving as-is.")
+    sys.exit(0)
+
+# Scan indented block under defaultGroups:
+block_end = dg_idx + 1
+last_item_idx = None
+item_indent = None
+existing = set()
+
+for j in range(dg_idx + 1, len(lines)):
+    line = lines[j]
+    # Stop at next top-level YAML key or document separator
+    if line.strip() and not line[0].isspace():
+        break
+    block_end = j + 1
+    m_plain = re.match(r"^([ \t]+)-\s+([A-Za-z0-9_.-]+)\s*(?:#.*)?$", line)
+    if m_plain:
+        if item_indent is None:
+            item_indent = m_plain.group(1)
+        existing.add(m_plain.group(2))
+        last_item_idx = j
+        continue
+    m_obj = re.match(r"^([ \t]+)-\s+name:\s*([A-Za-z0-9_.-]+)\s*(?:#.*)?$", line)
+    if m_obj:
+        if item_indent is None:
+            item_indent = m_obj.group(1)
+        existing.add(m_obj.group(2))
+        last_item_idx = j
+        continue
+    m_sub = re.match(r"^[ \t]+name:\s*([A-Za-z0-9_.-]+)\s*(?:#.*)?$", line)
+    if m_sub:
+        existing.add(m_sub.group(1))
+        last_item_idx = j
+
+if item_indent is None or last_item_idx is None:
+    print("[Hook 0400] warning: unexpected defaultGroups layout in users.conf; leaving as-is.")
+    sys.exit(0)
+
+to_add = [g for g in extra_groups if g not in existing]
+if not to_add:
+    print("[Hook 0400] Calamares users.conf defaultGroups already includes: " + ", ".join(extra_groups))
+    sys.exit(0)
+
+insert_lines = [f"{item_indent}- {g}\n" for g in to_add]
+# Ensure the preceding line ends with a newline before inserting
+if not lines[last_item_idx].endswith("\n"):
+    lines[last_item_idx] += "\n"
+
+new_lines = lines[: last_item_idx + 1] + insert_lines + lines[last_item_idx + 1 :]
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(new_lines)
+
+print("[Hook 0400] Added to Calamares users.conf defaultGroups: " + ", ".join(to_add))
+PYEOF
+    fi
+else
+    echo "[Hook 0400] /etc/calamares/modules/users.conf not present; skipping defaultGroups patch."
+fi
+
 echo "[Hook 0400] Calamares installer branding complete."

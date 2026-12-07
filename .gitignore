@@ -1,8 +1,31 @@
+# Web/Node build & dependencies
 node_modules/
 build/
 dist/
 coverage/
 .DS_Store
-*.log
+
+# Environment files (keep template tracked)
 .env*
 !.env.example
+
+# Rust / kernel build artifacts
+target/
+kernel/target/
+kernel/build/
+
+# Python caches & bytecode
+.pytest_cache/
+__pycache__/
+*.pyc
+
+# Debian live-build & ISO/disk image outputs
+*.log
+*.iso
+*.iso.sha256
+*.img
+logs/
+binary/
+chroot/
+cache/
+.build/

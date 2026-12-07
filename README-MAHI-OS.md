@@ -172,7 +172,7 @@ bash ./run-qemu.sh
 - `pytest tests`: all tests pass (including `tests/test_smoke_harness.py`) and `[NoAI-Scan]` prints every scanned required root file (`.env.example`, `vite.config.ts`, `README.md`, `README-MAHI-OS.md`, `metadata.json`, `package.json`, `build.sh`).
 - `verify-bookworm-packages.py`: `All 146 packages verified present in Debian 12 (bookworm).`
 - `sudo bash ./build.sh`: exits `0`, produces `./mahi.iso` and `logs/build-summary.txt` with SHA256 checksum.
-- `smoke-test-iso.sh` (both BIOS and UEFI): prints `[PASS]` for `live_boot_login`, `mahi_auth`, `live_sudo_nopasswd`, `ufw_default_deny`, `ssh_disabled`, `root_locked`, `sshd_hardening_dropin`, `calamares_removeuser_cfg`, `plymouth_mahi_theme`, `lightdm_live_autologin`, and `mahi_lang_ur`, writes `logs/smoke-summary-<bios|uefi>.json`, and exits `0`.
+- `smoke-test-iso.sh` (both BIOS and UEFI): prints `[PASS]` for `live_boot_login`, `mahi_auth`, `live_sudo_nopasswd`, `ufw_default_deny`, `ssh_disabled`, `root_locked`, `sshd_hardening_dropin`, `calamares_removeuser_cfg`, `plymouth_mahi_theme`, `lightdm_live_autologin`, `calamares_groups_and_trust`, and `mahi_lang_ur`, writes `logs/smoke-summary-<bios|uefi>.json`, and exits `0`.
 
 ### Logs to Send Back If Anything Fails
 Attach or paste these exact files from `logs/`:
@@ -180,4 +180,100 @@ Attach or paste these exact files from `logs/`:
 2. `logs/latest.log` (or the last ~200 lines of whichever `logs/step-0X-*.log` failed)
 3. `logs/smoke-summary-bios.json`, `logs/smoke-summary-uefi.json`, `logs/smoke-test-bios.log`, and `logs/smoke-test-uefi.log` (if a QEMU smoke test failed)
 4. Output of `ls -lh binary/live/initrd.img-*` (if Plymouth boot or initramfs generation failed)
+
+---
+
+## 7. Plymouth Lazy Frame-Loading Proposal (Not Applied Yet)
+
+### Why This Is Documented Rather Than Applied
+`scripts/build-plymouth-from-video.sh` currently generates `mahi-boot.script` so all 96 frames (`8s @ 12 FPS`) are decoded and scaled eagerly into `frames[]` at Plymouth startup. Although the indexed 128-color `640x360` PNGs stay under the `<= 10 MiB` initrd budget on disk, Plymouth's `script` plugin (`src/plugins/splash/script/script-lib-image.c`: `ply_image_convert_to_pixel_buffer()` -> `ply_pixel_buffer_t`) holds each scaled frame as an uncompressed 32-bit RGBA buffer in RAM (~354 MiB at `1280x720`, ~796 MiB at `1920x1080`).
+
+Because Plymouth cannot be booted in a headless sandbox to verify frame pacing, visual continuity, and initramfs-to-rootfs transition behavior, **`scripts/build-plymouth-from-video.sh` has intentionally NOT been changed**. Test the exact diff below on a real GUI QEMU/KVM boot (`bash ./run-qemu.sh`) before merging.
+
+### Proposed Exact Diff (`scripts/build-plymouth-from-video.sh`)
+
+Loads and scales frames `1 .. LOOP_START - 1` on demand (keeping only the active frame in RAM so Plymouth's `image_free()` / `ply_pixel_buffer_free()` releases prior frames), while caching only the final ~1-second ambient loop frames (`LOOP_START .. TOTAL_FRAMES`, ~13 frames) so repeated looping does zero disk I/O. Visual output (same PNGs, same `12 FPS` cadence, same aspect-preserving scale and centering) is identical.
+
+```diff
+--- a/scripts/build-plymouth-from-video.sh
++++ b/scripts/build-plymouth-from-video.sh
+@@ -113,34 +113,44 @@ TICKS_PER_FRAME = 50.0 / TARGET_FPS;
+ screen_w = Window.GetWidth();
+ screen_h = Window.GetHeight();
+ 
+-// Preload and scale all frames cleanly to viewport
+-frames = [];
+-for (i = 1; i <= TOTAL_FRAMES; i++) {
++fun load_scaled_frame(idx) {
+     padded = "";
+-    if (i < 10) padded = "000" + i;
+-    else if (i < 100) padded = "00" + i;
+-    else if (i < 1000) padded = "0" + i;
+-    else padded = "" + i;
++    if (idx < 10) padded = "000" + idx;
++    else if (idx < 100) padded = "00" + idx;
++    else if (idx < 1000) padded = "0" + idx;
++    else padded = "" + idx;
+ 
+     img = Image("frames/frame_" + padded + ".png");
+     if (img) {
+         scale_x = screen_w / img.GetWidth();
+         scale_y = screen_h / img.GetHeight();
+         scale = scale_x < scale_y ? scale_x : scale_y;
+         new_w = Math.Int(img.GetWidth() * scale);
+         new_h = Math.Int(img.GetHeight() * scale);
+-        frames[i] = img.Scale(new_w, new_h);
++        return img.Scale(new_w, new_h);
+     }
++    return NULL;
+ }
+ 
++// Cache only the final ~1s ambient loop frames; earlier frames load on demand
++loop_frames = [];
++fun get_frame(idx) {
++    if (idx >= LOOP_START) {
++        if (!loop_frames[idx]) {
++            loop_frames[idx] = load_scaled_frame(idx);
++        }
++        return loop_frames[idx];
++    }
++    return load_scaled_frame(idx);
++}
++
+ video_sprite = Sprite();
+-if (frames[1]) {
+-    video_sprite.SetImage(frames[1]);
+-    video_sprite.SetX(Math.Int((screen_w - frames[1].GetWidth()) / 2));
+-    video_sprite.SetY(Math.Int((screen_h - frames[1].GetHeight()) / 2));
++first_frame = get_frame(1);
++if (first_frame) {
++    video_sprite.SetImage(first_frame);
++    video_sprite.SetX(Math.Int((screen_w - first_frame.GetWidth()) / 2));
++    video_sprite.SetY(Math.Int((screen_h - first_frame.GetHeight()) / 2));
+     video_sprite.SetZ(10);
+     video_sprite.SetOpacity(1.0);
+ }
+@@ -168,10 +178,11 @@ fun refresh_callback() {
+         if (current_frame > TOTAL_FRAMES) {
+             current_frame = LOOP_START;
+         }
+-        if (frames[current_frame]) {
+-            video_sprite.SetImage(frames[current_frame]);
+-            video_sprite.SetX(Math.Int((screen_w - frames[current_frame].GetWidth()) / 2));
+-            video_sprite.SetY(Math.Int((screen_h - frames[current_frame].GetHeight()) / 2));
++        next_frame = get_frame(current_frame);
++        if (next_frame) {
++            video_sprite.SetImage(next_frame);
++            video_sprite.SetX(Math.Int((screen_w - next_frame.GetWidth()) / 2));
++            video_sprite.SetY(Math.Int((screen_h - next_frame.GetHeight()) / 2));
+         }
+     }
+ }
+```
+
+### Risks to Verify on a Real GUI Boot Before Merging
+1. **Per-frame CPU decode + software scaling inside `refresh_callback()`:** Calling `Image()` + `img.Scale()` during the 50 Hz refresh callback (12 times/second) may drop frames or stutter on slow CPUs or software-emulated TCG VMs, especially at `1920x1080` or `4K`.
+2. **Initramfs-to-rootfs (`switch-root`) I/O timing:** During early boot, `plymouthd` reads PNGs from the initramfs tmpfs; once `switch-root` runs, lazy reads hit the squashfs/optical medium, which can introduce I/O stalls if the optical drive is busy loading systemd/LightDM.
+3. **Plymouth `script` plugin reference counting:** Peak RAM drops from ~96 RGBA buffers to ~13 only if `video_sprite.SetImage(next_frame)` and overwriting local `next_frame` promptly drop the reference count on the previous `ply_pixel_buffer_t` so `image_free()` runs immediately rather than leaking until exit. Measure `plymouthd` RSS (`ps -o rss= -C plymouthd`) during a real GUI boot to confirm.
+
 

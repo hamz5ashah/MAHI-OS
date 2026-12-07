@@ -13,11 +13,15 @@ Validates:
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
+import os
 import py_compile
 import re
+import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -129,6 +133,7 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             ROOT / "config" / "includes.chroot" / "etc" / "skel" / ".xinitrc",
             BIN_DIR / "mahi-mode",
             BIN_DIR / "mahi-ssh",
+            BIN_DIR / "mahi-trust-calamares-icon",
             BIN_DIR / "perf-mode",
             BIN_DIR / "ws-cap",
             BIN_DIR / "burpsuite-pro",
@@ -244,8 +249,9 @@ class TestSyntaxAndSchemas(unittest.TestCase):
         # Verify Hook 0400's settings.conf patcher inserts `- removeuser` ONLY under `- exec:`,
         # never under `- show:` (regression test against Debian bookworm's calamares-settings-debian).
         py_blocks = re.findall(r"<<'PYEOF'[^\n]*\n(.*?)\nPYEOF", hook, re.S)
-        self.assertEqual(len(py_blocks), 3)
+        self.assertEqual(len(py_blocks), 4)
         settings_py = py_blocks[2]
+        users_py = py_blocks[3]
         sample_settings = (
             "sequence:\n"
             "- show:\n"
@@ -271,6 +277,146 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             self.assertNotIn("removeuser", show_block)
             self.assertIn("  - removeuser\n  - users\n", exec_block)
 
+            # Verify Hook 0400's users.conf patcher preserves 4-space indentation,
+            # adds wireshark and docker idempotently, and fails soft on unexpected layouts.
+            sample_users = (
+                "---\n"
+                "userGroup:       users\n"
+                "defaultGroups:\n"
+                "    - cdrom\n"
+                "    - sudo\n"
+                "    - bluetooth\n"
+                "autologinGroup:  autologin\n"
+                "sudoersGroup:    sudo\n"
+                "setRootPassword: false\n"
+            )
+            users_cfg = Path(td) / "users.conf"
+            users_cfg.write_text(sample_users, encoding="utf-8")
+            res_u1 = subprocess.run(
+                ["python3", "-c", users_py, str(users_cfg), "wireshark", "docker"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_u1.returncode, 0, res_u1.stderr)
+            after_first = users_cfg.read_text(encoding="utf-8")
+            self.assertIn("    - bluetooth\n    - wireshark\n    - docker\nautologinGroup:", after_first)
+
+            # Second run must be byte-for-byte idempotent (no duplicate groups)
+            res_u2 = subprocess.run(
+                ["python3", "-c", users_py, str(users_cfg), "wireshark", "docker"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_u2.returncode, 0, res_u2.stderr)
+            self.assertEqual(users_cfg.read_text(encoding="utf-8"), after_first)
+
+            # Fail-soft on unexpected inline YAML layout
+            inline_users = "---\ndefaultGroups: [cdrom, sudo]\n"
+            weird_cfg = Path(td) / "users-inline.conf"
+            weird_cfg.write_text(inline_users, encoding="utf-8")
+            res_u3 = subprocess.run(
+                ["python3", "-c", users_py, str(weird_cfg), "wireshark", "docker"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_u3.returncode, 0, res_u3.stderr)
+            self.assertEqual(weird_cfg.read_text(encoding="utf-8"), inline_users)
+
+    def test_xfce_calamares_desktop_icon_trust_helper(self) -> None:
+        helper = BIN_DIR / "mahi-trust-calamares-icon"
+        autostart = ROOT / "config" / "includes.chroot" / "etc" / "xdg" / "autostart" / "mahi-trust-calamares-icon.desktop"
+        self.assertTrue(helper.is_file())
+        self.assertTrue(autostart.is_file())
+        autostart_text = autostart.read_text(encoding="utf-8")
+        self.assertIn("OnlyShowIn=XFCE;", autostart_text)
+        self.assertIn("Exec=/usr/local/bin/mahi-trust-calamares-icon --wait", autostart_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            desktop_dir = tmp / "Desktop"
+            desktop_dir.mkdir()
+
+            # 1. Missing ~/Desktop/install-debian.desktop -> clean no-op exit 0
+            res_noop = subprocess.run(
+                ["bash", str(helper), "--desktop-dir", str(desktop_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_noop.returncode, 0, res_noop.stderr)
+
+            # Create sample install-debian.desktop
+            target = desktop_dir / "install-debian.desktop"
+            content = "[Desktop Entry]\nType=Application\nName=Install ماہی\nExec=install-debian\n"
+            target.write_text(content, encoding="utf-8")
+            target.chmod(0o644)
+            expected_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+
+            # 2. Stub gio in PATH -> sets trusted=true and sha256 checksum, then idempotent on 2nd run
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            gio_log = tmp / "gio.log"
+            gio_state = tmp / "gio.state"
+            stub_gio = fake_bin / "gio"
+            stub_gio.write_text(
+                "#!/usr/bin/env bash\n"
+                f"LOG={str(gio_log)!r}\n"
+                f"STATE={str(gio_state)!r}\n"
+                'if [[ "$1" == "info" ]]; then\n'
+                '  [[ -f "$STATE" ]] && cat "$STATE"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [[ "$1" == "set" ]]; then\n'
+                '  echo "$*" >> "$LOG"\n'
+                '  # args: set --type=string <path> <key> <value>\n'
+                '  printf "  %s: %s\\n" "$4" "$5" >> "$STATE"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            stub_gio.chmod(0o755)
+            env_with_gio = dict(os.environ)
+            env_with_gio["PATH"] = f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+
+            res_first = subprocess.run(
+                ["bash", str(helper), "--desktop-dir", str(desktop_dir)],
+                capture_output=True,
+                text=True,
+                env=env_with_gio,
+            )
+            self.assertEqual(res_first.returncode, 0, res_first.stderr)
+            self.assertTrue(bool(target.stat().st_mode & stat.S_IXUSR))
+            logged = gio_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(logged), 2)
+            self.assertIn("metadata::trusted true", logged[0])
+            self.assertIn(f"metadata::xfce-exe-checksum {expected_sha}", logged[1])
+
+            # Second run must see matching metadata via gio info and make 0 new gio set calls
+            res_second = subprocess.run(
+                ["bash", str(helper), "--desktop-dir", str(desktop_dir)],
+                capture_output=True,
+                text=True,
+                env=env_with_gio,
+            )
+            self.assertEqual(res_second.returncode, 0, res_second.stderr)
+            self.assertEqual(len(gio_log.read_text(encoding="utf-8").splitlines()), 2)
+
+            # 3. Safe when gio is missing from PATH
+            no_gio_bin = tmp / "no-gio-bin"
+            no_gio_bin.mkdir()
+            for tool in ("bash", "chmod", "sha256sum", "awk", "touch", "sleep", "seq"):
+                src = shutil.which(tool)
+                if src:
+                    (no_gio_bin / tool).symlink_to(src)
+            env_no_gio = {"HOME": str(tmp), "PATH": str(no_gio_bin)}
+            res_no_gio = subprocess.run(
+                ["bash", str(helper), "--desktop-dir", str(desktop_dir)],
+                capture_output=True,
+                text=True,
+                env=env_no_gio,
+            )
+            self.assertEqual(res_no_gio.returncode, 0, res_no_gio.stderr)
+
     def test_smoke_test_iso_script_checks_all_runtime_assertions(self) -> None:
         smoke = (ROOT / "scripts" / "smoke-test-iso.sh").read_text(encoding="utf-8")
         harness = (ROOT / "scripts" / "smoke_harness.py").read_text(encoding="utf-8")
@@ -285,6 +431,8 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             "mahi-lang --set ur",
             "50-mahi-hardening.conf",
             "removeuser.conf",
+            "users.conf",
+            "mahi-trust-calamares-icon.desktop",
             "plymouth-set-default-theme",
             "autologin-user=mahi",
         ):
@@ -415,6 +563,69 @@ class TestBurpCliHelpers(unittest.TestCase):
         self.assertEqual(ns.command, "proxy")
         self.assertEqual(ns.port, 8080)
         self.assertEqual(ns.upstream, "127.0.0.1:8081")
+
+
+class TestRepoHygiene(unittest.TestCase):
+    """Guard against BOM corruption in git metadata and accidental build-artifact commits."""
+
+    def test_gitignore_and_gitattributes_have_no_bom_and_use_lf(self) -> None:
+        bom = b"\xef\xbb\xbf"
+        for name in (".gitignore", ".gitattributes"):
+            path = ROOT / name
+            with self.subTest(file=name):
+                self.assertTrue(path.is_file(), f"Missing required repo file: {name}")
+                raw = path.read_bytes()
+                self.assertFalse(raw.startswith(bom), f"{name} must not start with a UTF-8 BOM")
+                self.assertNotIn(b"\r\n", raw, f"{name} must use LF line endings, not CRLF")
+
+        attrs_lines = [
+            line.strip()
+            for line in (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        for rule in (
+            "* text=auto",
+            "*.sh text eol=lf",
+            "*.hook.chroot text eol=lf",
+            "config/includes.chroot/usr/local/bin/* text eol=lf",
+        ):
+            self.assertIn(rule, attrs_lines)
+
+    def test_gitignore_contains_required_ignore_entries(self) -> None:
+        entries = {
+            line.strip()
+            for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        required = (
+            "target/",
+            "kernel/target/",
+            "kernel/build/",
+            ".pytest_cache/",
+            "__pycache__/",
+            "*.pyc",
+            "*.iso",
+            "*.img",
+            "logs/",
+            "binary/",
+            "chroot/",
+            "cache/",
+            ".build/",
+        )
+        for entry in required:
+            with self.subTest(ignore_entry=entry):
+                self.assertIn(entry, entries, f"Required ignore entry missing from .gitignore: {entry}")
+
+        # Verify shipped assets under assets/ do not collide with *.iso or *.img ignore rules
+        assets_dir = ROOT / "assets"
+        if assets_dir.is_dir():
+            for asset in assets_dir.rglob("*"):
+                if asset.is_file():
+                    self.assertNotIn(
+                        asset.suffix.lower(),
+                        {".iso", ".img"},
+                        f"Shipped asset collides with .gitignore rule: {asset.relative_to(ROOT)}",
+                    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی — XFCE Desktop Icon Trust Helper (/usr/local/bin/mahi-trust-calamares-icon)
+#
+# Workaround for Debian bug #1037299 in Debian 12 (bookworm) calamares-settings-debian
+# 12.0.9: add-calamares-desktop-icon copies install-debian.desktop to ~/Desktop
+# and runs chmod +x without setting XFCE's gio trust attributes (metadata::trusted
+# and metadata::xfce-exe-checksum), causing an "Untrusted application launcher"
+# dialog on first click in XFCE4.
+#
+# Behavior:
+#   - Runs only when ~/Desktop/install-debian.desktop exists (with an optional
+#     bounded --wait poll in live sessions to avoid racing add-calamares-desktop-icon).
+#   - Idempotent: skips gio writes when metadata::trusted and xfce-exe-checksum
+#     already match the current file's SHA256.
+#   - Safe when gio is missing or GVFS metadata is unavailable (always exits 0).
+# ==============================================================================
+set -Eeuo pipefail
+
+WAIT_FOR_ICON=0
+DESKTOP_DIR="${MAHI_DESKTOP_DIR:-}"
+SYSTEM_LAUNCHER="${MAHI_SYSTEM_INSTALL_DESKTOP:-/usr/share/applications/install-debian.desktop}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --wait) WAIT_FOR_ICON=1; shift ;;
+        --desktop-dir) DESKTOP_DIR="$2"; shift 2 ;;
+        -h|--help)
+            echo "Usage: mahi-trust-calamares-icon [--wait] [--desktop-dir <dir>]"
+            exit 0
+            ;;
+        *)
+            echo "[mahi-trust-calamares-icon] Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ -z "${DESKTOP_DIR}" ]]; then
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+        DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    fi
+fi
+if [[ -z "${DESKTOP_DIR}" ]]; then
+    DESKTOP_DIR="${HOME}/Desktop"
+fi
+
+TARGET="${DESKTOP_DIR}/install-debian.desktop"
+
+# In live XFCE autostart, add-calamares-desktop-icon runs concurrently.
+# Poll briefly ONLY if --wait is requested AND the live installer launcher exists
+# (on installed disks calamares-settings-debian is removed, so this exits immediately).
+if [[ ! -f "${TARGET}" && "${WAIT_FOR_ICON}" -eq 1 && -f "${SYSTEM_LAUNCHER}" ]]; then
+    for _ in $(seq 1 20); do
+        [[ -f "${TARGET}" ]] && break
+        sleep 0.5
+    done
+fi
+
+if [[ ! -f "${TARGET}" ]]; then
+    exit 0
+fi
+
+chmod +x "${TARGET}" 2>/dev/null || true
+
+if ! command -v gio >/dev/null 2>&1; then
+    exit 0
+fi
+
+if ! command -v sha256sum >/dev/null 2>&1; then
+    exit 0
+fi
+
+CHECKSUM="$(sha256sum "${TARGET}" | awk '{print $1}')"
+if [[ -z "${CHECKSUM}" ]]; then
+    exit 0
+fi
+
+# Idempotency check: skip gio writes if already trusted with matching checksum
+CURRENT_INFO="$(gio info -a metadata::trusted,metadata::xfce-exe-checksum "${TARGET}" 2>/dev/null || true)"
+CURRENT_TRUSTED="$(printf '%s\n' "${CURRENT_INFO}" | awk -F': ' '/metadata::trusted:/ {print $2; exit}')"
+CURRENT_CHECKSUM="$(printf '%s\n' "${CURRENT_INFO}" | awk -F': ' '/metadata::xfce-exe-checksum:/ {print $2; exit}')"
+
+if [[ "${CURRENT_TRUSTED}" == "true" && "${CURRENT_CHECKSUM}" == "${CHECKSUM}" ]]; then
+    exit 0
+fi
+
+gio set --type=string "${TARGET}" metadata::trusted true 2>/dev/null || true
+gio set --type=string "${TARGET}" metadata::xfce-exe-checksum "${CHECKSUM}" 2>/dev/null || true
+touch "${TARGET}" 2>/dev/null || true
+exit 0

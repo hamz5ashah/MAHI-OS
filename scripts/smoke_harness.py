@@ -303,6 +303,24 @@ POST_LOGIN_TOKEN_CHECKS: tuple[TokenCheckSpec, ...] = (
         step_timeout=20.0,
         pass_detail="LightDM user-session=xfce and live autologin-user=mahi active (MAHI_LIGHTDM_OK_63)",
     ),
+    TokenCheckSpec(
+        name="calamares_groups_and_trust",
+        tag="CAL_POST",
+        cmd=(
+            'grep -nE \'wireshark|docker\' /etc/calamares/modules/users.conf 2>&1 || true; '
+            'ls -la /etc/xdg/autostart/mahi-trust-calamares-icon.desktop '
+            '/usr/local/bin/mahi-trust-calamares-icon 2>&1 || true; '
+            'test -f /etc/calamares/modules/users.conf '
+            '&& grep -qE \'^[[:space:]]*-[[:space:]]+wireshark[[:space:]]*$\' /etc/calamares/modules/users.conf '
+            '&& grep -qE \'^[[:space:]]*-[[:space:]]+docker[[:space:]]*$\' /etc/calamares/modules/users.conf '
+            '&& test -f /etc/xdg/autostart/mahi-trust-calamares-icon.desktop '
+            '&& test -x /usr/local/bin/mahi-trust-calamares-icon '
+            '&& printf \'MAHI_CALAMARES_POST_OK_%d\\n\' "$((14*3))"'
+        ),
+        expected_token="MAHI_CALAMARES_POST_OK_42",
+        step_timeout=20.0,
+        pass_detail="Calamares users.conf includes wireshark+docker and XFCE desktop-icon trust autostart is installed (MAHI_CALAMARES_POST_OK_42)",
+    ),
 )
 
 MAHI_LANG_SET_CMD = "mahi-lang --set ur"

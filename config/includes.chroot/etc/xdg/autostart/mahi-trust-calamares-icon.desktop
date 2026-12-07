@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Trust ماہی Installer Desktop Icon
+Comment=Mark ~/Desktop/install-debian.desktop trusted for XFCE (Debian #1037299)
+Exec=/usr/local/bin/mahi-trust-calamares-icon --wait
+Terminal=false
+NoDisplay=true
+StartupNotify=false
+OnlyShowIn=XFCE;

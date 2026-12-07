@@ -1,4 +1,4 @@
-﻿* text=auto
+* text=auto
 *.sh text eol=lf
 *.hook.chroot text eol=lf
 config/includes.chroot/usr/local/bin/* text eol=lf

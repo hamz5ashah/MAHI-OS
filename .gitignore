@@ -19,6 +19,10 @@ kernel/build/
 __pycache__/
 *.pyc
 
+# Proprietary third-party binaries (never commit or bundle)
+burpsuite_pro.jar
+assets/*.jar
+
 # Debian live-build & ISO/disk image outputs
 *.log
 *.iso

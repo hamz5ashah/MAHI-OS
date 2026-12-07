@@ -20,7 +20,7 @@
     "recon_title": "Recon Console (Nmap + Masscan)",
     "recon_desc": "Interactive network reconnaissance terminal",
     "burp_title": "Burp Suite Professional",
-    "burp_desc": "Web application security scanner and intercepting proxy",
+    "burp_desc": "Web application security scanner and intercepting proxy (bring your own licensed JAR)",
     "perf_title": "Performance Governor",
     "perf_desc": "Switch CPU governor and power profile",
     "installer_title": "Install ماہی",
@@ -31,6 +31,11 @@
     "prompt_choose_lang": "Select system language for ماہی:",
     "aborted": "Action aborted by user.",
     "gui_cancel": "Cancel",
-    "gui_apply": "Apply"
+    "gui_apply": "Apply",
+    "burp_missing_title": "Burp Suite Professional JAR Not Installed",
+    "burp_missing_body": "Burp Suite Professional is proprietary software from PortSwigger and is not bundled in ماہی. Download your own licensed JAR from your PortSwigger account and install it locally.",
+    "burp_install_hint": "Install your licensed JAR with: sudo burp-cli install-jar /path/to/burpsuite_pro.jar",
+    "burp_invalid_jar": "Invalid JAR file: the supplied file is not a readable ZIP/JAR archive.",
+    "burp_installed_ok": "Installed your Burp Suite Professional JAR to"
   }
 }

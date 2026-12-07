@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ماہی Chroot Hook 9900 — Safe ISO Size Cleanup (Caches, Docs, Extra Locales)
+#
+# Runs last in the chroot before squashfs creation. Strips safe build-time bloat
+# while preserving:
+#   - All /usr/share/doc/*/copyright license notices (Debian Policy compliance)
+#   - Tri-lingual locales & fonts (en*, ur*, C.UTF-8, locale.alias, /opt/mahi-i18n,
+#     /usr/share/fonts, /usr/share/m17n, ibus)
+#   - All 146 installed packages and runtime directory structure under /var/log
+# ==============================================================================
+set -Eeuo pipefail
+
+echo "[Hook 9900] Running safe ISO size cleanup (apt caches, docs, man pages, non-en/ur locales, build logs)..."
+
+# 1. Clean APT package caches and lists (users regenerate lists via `sudo apt update`)
+apt-get autoremove --purge -y >/dev/null 2>&1 || true
+apt-get clean
+rm -rf /var/cache/apt/archives/*.deb \
+       /var/cache/apt/archives/partial/* \
+       /var/cache/apt/*.bin \
+       /var/lib/apt/lists/*
+mkdir -p /var/lib/apt/lists/partial
+
+# 2. Strip man/info/lintian docs and non-copyright files under /usr/share/doc
+rm -rf /usr/share/man/* \
+       /usr/share/info/* \
+       /usr/share/lintian/* \
+       /usr/share/linda/*
+if [[ -d /usr/share/doc ]]; then
+    find /usr/share/doc -depth -type f ! -name 'copyright' -delete 2>/dev/null || true
+    find /usr/share/doc -depth -type l -delete 2>/dev/null || true
+    find /usr/share/doc -depth -type d -empty -delete 2>/dev/null || true
+fi
+
+# 3. Keep only English (en*), Urdu (ur*), C.UTF-8, and locale.alias under /usr/share/locale
+if [[ -d /usr/share/locale ]]; then
+    for entry in /usr/share/locale/*; do
+        [[ -e "${entry}" ]] || continue
+        base="$(basename "${entry}")"
+        case "${base}" in
+            en|en_*|en@*|ur|ur_*|ur@*|C|C.UTF-8|POSIX|locale.alias)
+                ;;
+            *)
+                rm -rf "${entry}"
+                ;;
+        esac
+    done
+fi
+
+# 4. Truncate build-time log files (preserve directories & permissions) and clear temp files
+if [[ -d /var/log ]]; then
+    find /var/log -type f -name '*.log' -exec truncate -s 0 {} + 2>/dev/null || true
+    rm -f /var/log/dpkg.log* /var/log/apt/history.log* /var/log/apt/term.log* 2>/dev/null || true
+fi
+rm -rf /tmp/* /var/tmp/* /usr/local/bin/__pycache__ 2>/dev/null || true
+
+# 5. Re-verify no proprietary Burp JAR exists in the chroot
+rm -f /opt/burpsuite-pro/*.jar 2>/dev/null || true
+
+echo "[Hook 9900] Safe ISO size cleanup complete."

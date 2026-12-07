@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,6 +148,7 @@ class TestSyntaxAndSchemas(unittest.TestCase):
 
     def test_all_python_files_compile(self) -> None:
         py_files = [
+            ROOT / "scripts" / "analyze-iso-size.py",
             ROOT / "scripts" / "generate-default-assets.py",
             ROOT / "scripts" / "smoke_harness.py",
             ROOT / "scripts" / "verify-bookworm-packages.py",
@@ -460,6 +462,15 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             self.assertIn(good, manifest_lines)
         self.assertEqual(len(manifest_lines), len(set(manifest_lines)), "Duplicate package entry in mahi.list.chroot")
 
+    def test_cleanup_hook_preserves_copyright_and_trilingual_locales(self) -> None:
+        hook_path = HOOKS_DIR / "9900-cleanup-iso-size.hook.chroot"
+        self.assertTrue(hook_path.is_file(), "Missing safe ISO cleanup hook 9900")
+        hook = hook_path.read_text(encoding="utf-8")
+        self.assertIn("apt-get clean", hook)
+        self.assertIn("! -name 'copyright'", hook)
+        self.assertIn("en|en_*|en@*|ur|ur_*|ur@*|C|C.UTF-8|POSIX|locale.alias", hook)
+        self.assertIn("rm -f /opt/burpsuite-pro/*.jar", hook)
+
 
 class TestTriLingualI18n(unittest.TestCase):
     def test_catalog_key_parity_rtl_and_bookworm_m17n(self) -> None:
@@ -564,6 +575,93 @@ class TestBurpCliHelpers(unittest.TestCase):
         self.assertEqual(ns.port, 8080)
         self.assertEqual(ns.upstream, "127.0.0.1:8081")
 
+        ns_inst = parser.parse_args(["install-jar", "/tmp/burpsuite_pro.jar"])
+        self.assertEqual(ns_inst.command, "install-jar")
+        self.assertEqual(ns_inst.jar_path, "/tmp/burpsuite_pro.jar")
+
+    def test_burp_install_jar_validation_and_permissions(self) -> None:
+        burp_mod = load_script_as_module(BIN_DIR / "burp-cli", "burp_cli_install_mod")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            dest = tmp / "opt" / "burpsuite-pro" / "burpsuite_pro.jar"
+
+            # 1. Missing source file -> FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                burp_mod.install_jar_file(tmp / "does-not-exist.jar", dest=dest)
+
+            # 2. Non-ZIP file -> ValueError
+            bad_txt = tmp / "fake.jar"
+            bad_txt.write_text("not a zip archive", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                burp_mod.install_jar_file(bad_txt, dest=dest)
+
+            # 3. Empty ZIP archive -> ValueError
+            empty_zip = tmp / "empty.jar"
+            with zipfile.ZipFile(empty_zip, "w"):
+                pass
+            with self.assertRaises(ValueError):
+                burp_mod.install_jar_file(empty_zip, dest=dest)
+
+            # 4. Valid ZIP/JAR archive -> installed atomically with mode 0644
+            valid_jar = tmp / "valid_burp.jar"
+            with zipfile.ZipFile(valid_jar, "w") as zf:
+                zf.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+            installed = burp_mod.install_jar_file(valid_jar, dest=dest)
+            self.assertEqual(installed, dest)
+            self.assertTrue(dest.is_file())
+            self.assertEqual(dest.read_bytes(), valid_jar.read_bytes())
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o644)
+
+    def test_burp_missing_jar_trilingual_messages_and_launchers(self) -> None:
+        burp_mod = load_script_as_module(BIN_DIR / "burp-cli", "burp_cli_i18n_mod")
+        expected_titles = {
+            "en": "Burp Suite Professional JAR Not Installed",
+            "ur": "برپ سوٹ پروفیشنل JAR انسٹال نہیں ہے",
+            "roman-ur": "Burp Suite Professional JAR Install Nahi Hai",
+        }
+        for code, title in expected_titles.items():
+            with self.subTest(lang=code):
+                msg = burp_mod.format_missing_jar_message(
+                    jar_path=Path("/opt/burpsuite-pro/burpsuite_pro.jar"),
+                    lang_code=code,
+                    i18n_dir=I18N_DIR,
+                )
+                self.assertIn(title, msg)
+                self.assertIn("sudo burp-cli install-jar", msg)
+
+        with tempfile.TemporaryDirectory() as td:
+            missing_jar = Path(td) / "missing-burpsuite_pro.jar"
+            env_ur = dict(os.environ)
+            env_ur.update(
+                {
+                    "BURP_PRO_JAR": str(missing_jar),
+                    "MAHI_I18N_DIR": str(I18N_DIR),
+                    "MAHI_LANG": "ur",
+                    "DISPLAY": "",
+                }
+            )
+            res_sh = subprocess.run(
+                ["bash", str(BIN_DIR / "burpsuite-pro")],
+                capture_output=True,
+                text=True,
+                env=env_ur,
+            )
+            self.assertEqual(res_sh.returncode, 1)
+            self.assertIn(expected_titles["ur"], res_sh.stderr)
+            self.assertIn("sudo burp-cli install-jar", res_sh.stderr)
+
+            env_rom = dict(env_ur)
+            env_rom["MAHI_LANG"] = "roman-ur"
+            res_cli = subprocess.run(
+                ["python3", str(BIN_DIR / "burp-cli"), "gui"],
+                capture_output=True,
+                text=True,
+                env=env_rom,
+            )
+            self.assertEqual(res_cli.returncode, 1)
+            self.assertIn(expected_titles["roman-ur"], res_cli.stderr)
+            self.assertIn("sudo burp-cli install-jar", res_cli.stderr)
+
 
 class TestRepoHygiene(unittest.TestCase):
     """Guard against BOM corruption in git metadata and accidental build-artifact commits."""
@@ -606,6 +704,8 @@ class TestRepoHygiene(unittest.TestCase):
             "*.pyc",
             "*.iso",
             "*.img",
+            "burpsuite_pro.jar",
+            "assets/*.jar",
             "logs/",
             "binary/",
             "chroot/",
@@ -626,6 +726,56 @@ class TestRepoHygiene(unittest.TestCase):
                         {".iso", ".img"},
                         f"Shipped asset collides with .gitignore rule: {asset.relative_to(ROOT)}",
                     )
+
+    def test_no_proprietary_burp_download_or_bundled_jars(self) -> None:
+        hook_0200 = (HOOKS_DIR / "0200-install-burp-pro.hook.chroot").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"https?://", hook_0200, re.IGNORECASE),
+            "Hook 0200 must never contain any download URL",
+        )
+        for forbidden in ("curl ", "wget ", "portswigger-cdn", "download?product=pro"):
+            self.assertNotIn(
+                forbidden,
+                hook_0200.lower(),
+                f"Hook 0200 must not download proprietary software (found {forbidden!r})",
+            )
+        self.assertIn('rm -f "${BURP_DIR}"/*.jar', hook_0200)
+
+        build_sh = (ROOT / "build.sh").read_text(encoding="utf-8")
+        self.assertNotIn("cp -f assets/burpsuite_pro.jar", build_sh)
+        self.assertNotIn('cp -f "${PROJECT_ROOT}/assets/burpsuite_pro.jar"', build_sh)
+        self.assertIn('rm -f "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro/"*.jar', build_sh)
+
+        # Ensure zero *.jar files exist anywhere in the OS tree (no .git dependency)
+        skip_dirs = {"node_modules", ".git", "target", ".pytest_cache", "__pycache__"}
+        found_jars: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+            for fname in filenames:
+                if fname.lower().endswith(".jar"):
+                    found_jars.append(str(Path(dirpath, fname).relative_to(ROOT)))
+        self.assertEqual(
+            found_jars,
+            [],
+            f"Proprietary or stray JAR files must never exist in the OS tree: {found_jars}",
+        )
+
+    def test_publish_iso_release_workflow_is_draft_by_default_and_safe(self) -> None:
+        wf_path = ROOT / ".github" / "workflows" / "publish-iso-release.yml"
+        self.assertTrue(wf_path.is_file(), "Missing .github/workflows/publish-iso-release.yml")
+        text = wf_path.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("publish_public:", text)
+        self.assertIn("default: false", text)
+        self.assertIn("--draft", text)
+        self.assertIn("contents: read", text)
+        self.assertIn("contents: write", text)
+        self.assertIn("actions: read", text)
+        self.assertIn("split -b 1900M", text)
+        self.assertIn("2 * 1024 * 1024 * 1024", text)
+        # Ensure workflow_dispatch inputs are never interpolated directly into shell run blocks
+        run_section = text.split("run: |", 1)[1]
+        self.assertNotIn("${{ inputs.", run_section)
 
 
 if __name__ == "__main__":

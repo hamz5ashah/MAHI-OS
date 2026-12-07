@@ -2,7 +2,7 @@
 Version=1.0
 Type=Application
 Name=Burp Suite Professional
-Comment=Web application security scanner and intercepting proxy (127.0.0.1:8080 / REST API :1337)
+Comment=Web application security scanner and intercepting proxy (bring your own licensed JAR)
 Exec=/usr/local/bin/burpsuite-pro
 Icon=security-high
 Terminal=false

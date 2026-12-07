@@ -3,6 +3,10 @@
 ماہی — Burp Suite Professional Dual GUI + Native CLI Companion (/usr/local/bin/burp-cli)
 Works in both Graphical Desktop terminals and Pure CLI / Headless mode.
 
+Note: Burp Suite Professional is proprietary software from PortSwigger and is
+NEVER bundled in Mahi OS. Supply your own licensed JAR at runtime via:
+  sudo burp-cli install-jar /path/to/burpsuite_pro.jar
+
 Subcommands:
   burp-cli gui [--project <name.burp>] [--ram 4G]
   burp-cli headless --project <name.burp> [--ram 4G] [--api-port 1337]
@@ -11,6 +15,8 @@ Subcommands:
   burp-cli proxy [--port 8080] [--upstream 127.0.0.1:8081] [--save flows.mitm]
   burp-cli install-jar <path/to/burpsuite_pro.jar>
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -21,12 +27,26 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 BURP_JAR = Path(os.environ.get("BURP_PRO_JAR", "/opt/burpsuite-pro/burpsuite_pro.jar"))
 DEFAULT_API_URL = os.environ.get("BURP_API_URL", "http://127.0.0.1:1337")
 DEFAULT_API_KEY = os.environ.get("BURP_API_KEY", "")
 USER_CFG = Path.home() / ".BurpSuite" / "UserConfigPro.json"
+I18N_DIR = Path(os.environ.get("MAHI_I18N_DIR", "/opt/mahi-i18n"))
+VALID_LANGS = ("en", "ur", "roman-ur")
+
+DEFAULT_CLI_STRINGS = {
+    "burp_missing_title": "Burp Suite Professional JAR Not Installed",
+    "burp_missing_body": (
+        "Burp Suite Professional is proprietary software from PortSwigger and is not bundled in ماہی. "
+        "Download your own licensed JAR from your PortSwigger account and install it locally."
+    ),
+    "burp_install_hint": "Install your licensed JAR with: sudo burp-cli install-jar /path/to/burpsuite_pro.jar",
+    "burp_invalid_jar": "Invalid JAR file: the supplied file is not a readable ZIP/JAR archive.",
+    "burp_installed_ok": "Installed your Burp Suite Professional JAR to",
+}
 
 CYAN = "\033[1;36m"
 RED = "\033[1;31m"
@@ -35,6 +55,93 @@ GREEN = "\033[1;32m"
 BLUE = "\033[1;34m"
 DIM = "\033[2m"
 RESET = "\033[0m"
+
+
+def get_active_lang(home_dir: Path | None = None) -> str:
+    env_lang = os.environ.get("MAHI_LANG", "").strip()
+    if env_lang in VALID_LANGS:
+        return env_lang
+    home = home_dir or Path.home()
+    lang_file = home / ".config" / "mahi" / "lang"
+    if lang_file.is_file():
+        val = lang_file.read_text(encoding="utf-8").strip()
+        if val in VALID_LANGS:
+            return val
+    return "en"
+
+
+def load_cli_i18n(lang_code: str | None = None, i18n_dir: Path | None = None) -> dict[str, str]:
+    code = lang_code if lang_code in VALID_LANGS else get_active_lang()
+    base = i18n_dir or I18N_DIR
+    path = base / f"{code}.json"
+    if not path.is_file():
+        alt = Path(__file__).resolve().parents[3] / "opt" / "mahi-i18n" / f"{code}.json"
+        if alt.is_file():
+            path = alt
+    merged = dict(DEFAULT_CLI_STRINGS)
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cli_block = data.get("cli", {})
+            if isinstance(cli_block, dict):
+                merged.update({k: str(v) for k, v in cli_block.items()})
+        except (OSError, json.JSONDecodeError):
+            pass
+    return merged
+
+
+def format_missing_jar_message(
+    jar_path: Path | None = None,
+    lang_code: str | None = None,
+    i18n_dir: Path | None = None,
+) -> str:
+    strings = load_cli_i18n(lang_code=lang_code, i18n_dir=i18n_dir)
+    target = jar_path or BURP_JAR
+    return (
+        f"[{strings['burp_missing_title']}] ({target})\n"
+        f"{strings['burp_missing_body']}\n"
+        f"  {strings['burp_install_hint']}"
+    )
+
+
+def validate_jar_file(src: Path) -> None:
+    """Validate that src exists, is a regular file, and is a readable ZIP/JAR archive."""
+    if not src.is_file():
+        raise FileNotFoundError(f"File not found: {src}")
+    if not zipfile.is_zipfile(src):
+        raise ValueError("Not a valid ZIP/JAR archive (missing ZIP signature)")
+    try:
+        with zipfile.ZipFile(src, "r") as zf:
+            names = zf.namelist()
+            if not names:
+                raise ValueError("ZIP/JAR archive is empty")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Corrupt ZIP/JAR archive: {exc}") from exc
+
+
+def install_jar_file(src: Path, dest: Path | None = None) -> Path:
+    """Validate and atomically copy user-supplied JAR to destination with 0644 permissions.
+
+    Never reads, prints, or stores any license keys.
+    """
+    resolved_src = src.expanduser().resolve()
+    validate_jar_file(resolved_src)
+    target = dest or BURP_JAR
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".burpsuite_pro.", suffix=".jar.tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.close(fd)
+        shutil.copy2(resolved_src, tmp_path)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
 
 
 def build_scan_payload(target_url: str, scan_config: str | None = None) -> dict:
@@ -72,6 +179,9 @@ def api_request(method: str, url: str, body: dict | None = None, timeout: int = 
 
 
 def cmd_gui(args: argparse.Namespace) -> int:
+    if not BURP_JAR.is_file():
+        print(f"{YELLOW}{format_missing_jar_message()}{RESET}", file=sys.stderr)
+        return 1
     if not os.environ.get("DISPLAY"):
         print(f"{RED}[ERROR]{RESET} No X11 DISPLAY found. Use 'burp-cli headless --project <file.burp>' in Pure CLI mode.")
         return 1
@@ -83,8 +193,8 @@ def cmd_gui(args: argparse.Namespace) -> int:
 
 
 def cmd_headless(args: argparse.Namespace) -> int:
-    if not BURP_JAR.exists():
-        print(f"{RED}[ERROR]{RESET} {BURP_JAR} not found. Install via: sudo burp-cli install-jar <path>")
+    if not BURP_JAR.is_file():
+        print(f"{YELLOW}{format_missing_jar_message()}{RESET}", file=sys.stderr)
         return 1
     cmd = [
         "java",
@@ -222,7 +332,7 @@ def cmd_proxy(args: argparse.Namespace) -> int:
     print(f"  Listening : http://{args.host}:{args.port}")
     if args.upstream:
         print(f"  Upstream  : {args.upstream} (chaining into Burp Suite Pro)")
-    print(f"  Press Ctrl+C to stop.\n")
+    print("  Press Ctrl+C to stop.\n")
 
     try:
         return subprocess.call(cmd)
@@ -236,21 +346,31 @@ def cmd_proxy(args: argparse.Namespace) -> int:
 
 
 def cmd_install_jar(args: argparse.Namespace) -> int:
-    src = Path(args.jar_path).expanduser().resolve()
-    if not src.exists():
-        print(f"{RED}[ERROR]{RESET} File not found: {src}")
+    strings = load_cli_i18n()
+    src = Path(args.jar_path)
+    try:
+        installed = install_jar_file(src, dest=BURP_JAR)
+    except FileNotFoundError as exc:
+        print(f"{RED}[ERROR]{RESET} {exc}", file=sys.stderr)
         return 1
-    BURP_JAR.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, BURP_JAR)
-    os.chmod(BURP_JAR, 0o644)
-    print(f"{GREEN}[OK]{RESET} Installed Burp Suite Pro JAR to {BURP_JAR}")
+    except ValueError as exc:
+        print(f"{RED}[ERROR]{RESET} {strings['burp_invalid_jar']} ({exc})", file=sys.stderr)
+        return 1
+    except PermissionError:
+        print(
+            f"{RED}[ERROR]{RESET} Permission denied writing {BURP_JAR}. Run with sudo:\n"
+            f"  sudo burp-cli install-jar {args.jar_path}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"{GREEN}[OK]{RESET} {strings['burp_installed_ok']} {installed} (mode 0644)")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="burp-cli",
-        description="ماہی Burp Suite Professional Dual GUI + CLI Companion",
+        description="ماہی Burp Suite Professional Dual GUI + CLI Companion (bring your own licensed JAR)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -288,8 +408,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_prx.add_argument("--save", help="Save mitmproxy flow file")
     p_prx.set_defaults(func=cmd_proxy)
 
-    p_inst = sub.add_parser("install-jar", help="Install local burpsuite_pro.jar into /opt/burpsuite-pro/")
-    p_inst.add_argument("jar_path", help="Path to local burpsuite_pro.jar")
+    p_inst = sub.add_parser(
+        "install-jar",
+        help="Validate and install your own licensed burpsuite_pro.jar into /opt/burpsuite-pro/",
+    )
+    p_inst.add_argument("jar_path", help="Path to your local licensed burpsuite_pro.jar")
     p_inst.set_defaults(func=cmd_install_jar)
 
     return parser

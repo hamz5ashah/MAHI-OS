@@ -1,0 +1,204 @@
+name: Publish Mahi OS ISO Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Workflow run ID from iso.yml containing artifact mahi-iso-<run_id>'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+      release_name:
+        description: 'Optional release title (defaults to "Mahi OS <tag>")'
+        required: false
+        default: ''
+        type: string
+      publish_public:
+        description: 'Publish immediately instead of creating a draft release (false = draft by default)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish-iso-release:
+    name: Verify, Split (<2 GiB), and Create Draft/Published GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download ISO artifact, verify SHA256, split if needed, and create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
+          INPUT_PUBLISH_PUBLIC: ${{ inputs.publish_public }}
+        run: |
+          set -Eeuo pipefail
+
+          # 1. Validate all workflow_dispatch inputs strictly (no expression injection)
+          if [[ ! "${INPUT_RUN_ID}" =~ ^[0-9]+$ ]]; then
+            echo "[ERROR] run_id must be a numeric GitHub Actions workflow run ID." >&2
+            exit 1
+          fi
+          if [[ ! "${INPUT_TAG}" =~ ^v?[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]] || [[ "${INPUT_TAG}" == *".."* ]]; then
+            echo "[ERROR] tag must match ^v?[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ and not contain '..'." >&2
+            exit 1
+          fi
+          if [[ "${INPUT_PUBLISH_PUBLIC}" != "true" && "${INPUT_PUBLISH_PUBLIC}" != "false" ]]; then
+            echo "[ERROR] publish_public must be 'true' or 'false'." >&2
+            exit 1
+          fi
+
+          TITLE="${INPUT_RELEASE_NAME}"
+          if [[ -z "${TITLE}" ]]; then
+            TITLE="Mahi OS ${INPUT_TAG}"
+          fi
+
+          # Refuse to collide with an existing published/draft release for the same tag
+          if gh release view "${INPUT_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "[ERROR] A release for tag '${INPUT_TAG}' already exists. Choose a new tag or delete the old draft first." >&2
+            exit 1
+          fi
+
+          # 2. Download the verified ISO artifact produced by .github/workflows/iso.yml
+          WORKDIR="${RUNNER_TEMP}/mahi-iso-download"
+          UPLOAD_DIR="${RUNNER_TEMP}/mahi-release-assets"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          rm -rf "${WORKDIR}" "${UPLOAD_DIR}"
+          mkdir -p "${WORKDIR}" "${UPLOAD_DIR}"
+
+          ARTIFACT_NAME="mahi-iso-${INPUT_RUN_ID}"
+          echo "[Release] Downloading artifact '${ARTIFACT_NAME}' from run ${INPUT_RUN_ID}..."
+          gh run download "${INPUT_RUN_ID}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --name "${ARTIFACT_NAME}" \
+            --dir "${WORKDIR}"
+
+          if [[ ! -f "${WORKDIR}/mahi.iso" || ! -f "${WORKDIR}/mahi.iso.sha256" ]]; then
+            echo "[ERROR] Artifact '${ARTIFACT_NAME}' must contain both mahi.iso and mahi.iso.sha256." >&2
+            ls -la "${WORKDIR}" >&2
+            exit 1
+          fi
+
+          echo "[Release] Verifying SHA256 checksum of downloaded mahi.iso..."
+          (
+            cd "${WORKDIR}"
+            sha256sum -c mahi.iso.sha256
+          )
+
+          ISO_SHA256="$(awk '{print $1}' "${WORKDIR}/mahi.iso.sha256")"
+          ISO_BYTES="$(stat -c%s "${WORKDIR}/mahi.iso")"
+          ISO_MIB="$(awk -v b="${ISO_BYTES}" 'BEGIN { printf "%.1f", b / (1024*1024) }')"
+          echo "[Release] Verified mahi.iso (${ISO_BYTES} bytes / ${ISO_MIB} MiB, sha256=${ISO_SHA256})"
+
+          # 3. Respect GitHub Releases' 2 GiB per-asset limit (2147483648 bytes)
+          #    Split into 1900 MiB parts when ISO exceeds 1900 MiB; otherwise upload as a single ISO.
+          SPLIT_THRESHOLD_BYTES=$((1900 * 1024 * 1024))
+          GITHUB_ASSET_LIMIT_BYTES=$((2 * 1024 * 1024 * 1024))
+          ISO_BASENAME="mahi-${INPUT_TAG}.iso"
+
+          printf '%s  %s\n' "${ISO_SHA256}" "${ISO_BASENAME}" > "${UPLOAD_DIR}/${ISO_BASENAME}.sha256"
+
+          WAS_SPLIT="false"
+          if (( ISO_BYTES > SPLIT_THRESHOLD_BYTES )); then
+            WAS_SPLIT="true"
+            echo "[Release] ISO (${ISO_MIB} MiB) exceeds 1900 MiB; splitting into 1900M parts..."
+            split -b 1900M -d -a 2 "${WORKDIR}/mahi.iso" "${UPLOAD_DIR}/${ISO_BASENAME}.part."
+            (
+              cd "${UPLOAD_DIR}"
+              sha256sum "${ISO_BASENAME}.part."* > "${ISO_BASENAME}.parts.sha256"
+            )
+            # Re-verify split parts concatenate back to the exact original SHA256
+            REASSEMBLED_SHA="$(cat "${UPLOAD_DIR}/${ISO_BASENAME}.part."* | sha256sum | awk '{print $1}')"
+            if [[ "${REASSEMBLED_SHA}" != "${ISO_SHA256}" ]]; then
+              echo "[ERROR] Reassembled parts SHA256 (${REASSEMBLED_SHA}) does not match original (${ISO_SHA256})." >&2
+              exit 1
+            fi
+          else
+            echo "[Release] ISO (${ISO_MIB} MiB) fits within 1900 MiB; uploading as a single unsplit asset."
+            cp "${WORKDIR}/mahi.iso" "${UPLOAD_DIR}/${ISO_BASENAME}"
+            (
+              cd "${UPLOAD_DIR}"
+              sha256sum -c "${ISO_BASENAME}.sha256"
+            )
+          fi
+
+          # Hard gate: every release asset must be strictly smaller than 2 GiB
+          UPLOAD_FILES=()
+          for asset in "${UPLOAD_DIR}"/*; do
+            asset_bytes="$(stat -c%s "${asset}")"
+            if (( asset_bytes >= GITHUB_ASSET_LIMIT_BYTES )); then
+              echo "[ERROR] Asset '$(basename "${asset}")' is ${asset_bytes} bytes (>= 2 GiB GitHub Release limit)." >&2
+              exit 1
+            fi
+            UPLOAD_FILES+=("${asset}")
+          done
+
+          ls -lh "${UPLOAD_DIR}"
+
+          # 4. Generate release notes with exact verification / reassembly commands
+          {
+            echo "## Mahi OS (${INPUT_TAG})"
+            echo ""
+            echo "- **Source build workflow run:** \`${INPUT_RUN_ID}\` (\`.github/workflows/iso.yml\`)"
+            echo "- **ISO size:** \`${ISO_MIB} MiB\` (\`${ISO_BYTES}\` bytes)"
+            echo "- **ISO SHA256:** \`${ISO_SHA256}\`"
+            echo ""
+            if [[ "${WAS_SPLIT}" == "true" ]]; then
+              echo "### Download, Reassemble, and Verify"
+              echo ""
+              echo "Because GitHub Releases limits each individual asset to under 2 GiB, this ISO is distributed as \`1900 MiB\` parts."
+              echo ""
+              echo '```bash'
+              echo "# 1. Verify each downloaded part"
+              echo "sha256sum -c ${ISO_BASENAME}.parts.sha256"
+              echo ""
+              echo "# 2. Reassemble the full ISO"
+              echo "cat ${ISO_BASENAME}.part.* > ${ISO_BASENAME}"
+              echo ""
+              echo "# 3. Verify the reassembled ISO checksum"
+              echo "sha256sum -c ${ISO_BASENAME}.sha256"
+              echo '```'
+            else
+              echo "### Verify Download"
+              echo ""
+              echo '```bash'
+              echo "sha256sum -c ${ISO_BASENAME}.sha256"
+              echo '```'
+            fi
+            echo ""
+            echo "### Third-Party Software & Authorized Use Notice"
+            echo ""
+            echo "- This ISO contains only free/open-source Debian 12 packages and Mahi OS configuration/scripts. Proprietary third-party software (such as PortSwigger Burp Suite Professional) is **not** bundled; bring your own licensed JAR and install it inside the OS with \`sudo burp-cli install-jar /path/to/burpsuite_pro.jar\`."
+            echo "- Intended strictly for authorized security testing, education, and system administration."
+          } > "${NOTES_FILE}"
+
+          # 5. Create GitHub Release (DRAFT by default unless publish_public == true)
+          RELEASE_ARGS=(
+            --repo "${GITHUB_REPOSITORY}"
+            --target "${GITHUB_SHA}"
+            --title "${TITLE}"
+            --notes-file "${NOTES_FILE}"
+          )
+          if [[ "${INPUT_PUBLISH_PUBLIC}" != "true" ]]; then
+            RELEASE_ARGS+=(--draft)
+            echo "[Release] Creating DRAFT release '${INPUT_TAG}' (${TITLE})..."
+          else
+            echo "[Release] Creating PUBLISHED release '${INPUT_TAG}' (${TITLE})..."
+          fi
+
+          gh release create "${INPUT_TAG}" "${RELEASE_ARGS[@]}" "${UPLOAD_FILES[@]}"
+          echo "[Release] Done."

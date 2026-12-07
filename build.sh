@@ -215,15 +215,9 @@ prepare_assets() {
     cp -f "${PROJECT_ROOT}/config/bootloaders/grub-pc/theme/theme.txt" \
         "${PROJECT_ROOT}/config/bootloaders/grub-efi/theme/theme.txt"
 
-    # Optional local drop-in for Burp Suite Professional JAR
-    if [[ -f "${PROJECT_ROOT}/assets/burpsuite_pro.jar" ]]; then
-        mkdir -p "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro"
-        cp -f "${PROJECT_ROOT}/assets/burpsuite_pro.jar" \
-            "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro/burpsuite_pro.jar"
-        log_ok "Bundled local drop-in assets/burpsuite_pro.jar into chroot."
-    else
-        log_warn "assets/burpsuite_pro.jar not found; chroot hook will attempt official PortSwigger download or install launcher scaffolding."
-    fi
+    # Licensing policy: never embed proprietary burpsuite_pro.jar into the ISO.
+    # Users supply their own licensed JAR at runtime via `sudo burp-cli install-jar <path>`.
+    rm -f "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro/"*.jar 2>/dev/null || true
 
     log_ok "Brand assets staged into chroot and bootloaders."
 }
@@ -254,8 +248,8 @@ configure_live_build() {
         --image-name "mahi" \
         --bootappend-live "boot=live components hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us quiet splash systemd.unit=graphical.target" \
         --apt-recommends true \
-        --apt-indices true \
-        --firmware-binary true \
+        --apt-indices false \
+        --firmware-binary false \
         --firmware-chroot true \
         --updates true \
         --security true \

@@ -20,7 +20,7 @@
     "recon_title": "Recon Console (Nmap + Masscan)",
     "recon_desc": "Interactive network scanning aur recon terminal",
     "burp_title": "Burp Suite Professional",
-    "burp_desc": "Web application security scanner aur intercepting proxy",
+    "burp_desc": "Web application security scanner aur intercepting proxy (apna licensed JAR dein)",
     "perf_title": "Performance Governor",
     "perf_desc": "CPU speed aur power profile tabdeel karein",
     "installer_title": "ماہی Install Karein",
@@ -31,6 +31,11 @@
     "prompt_choose_lang": "ماہی ke liye system ki zaban chunein:",
     "aborted": "User ne action cancel kar diya.",
     "gui_cancel": "Cancel",
-    "gui_apply": "Laagu Karein"
+    "gui_apply": "Laagu Karein",
+    "burp_missing_title": "Burp Suite Professional JAR Install Nahi Hai",
+    "burp_missing_body": "Burp Suite Professional PortSwigger ka proprietary software hai aur ماہی mein shaamil nahi hai. Apne PortSwigger account se apna licensed JAR download kar ke install karein.",
+    "burp_install_hint": "Apna licensed JAR install karne ke liye chalayein: sudo burp-cli install-jar /path/to/burpsuite_pro.jar",
+    "burp_invalid_jar": "Ghalat JAR file: di gayi file durust ZIP/JAR archive nahi hai.",
+    "burp_installed_ok": "Aap ki Burp Suite Professional JAR file install ho gayi hai:"
   }
 }

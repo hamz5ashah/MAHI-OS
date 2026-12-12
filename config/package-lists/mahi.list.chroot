@@ -1,5 +1,5 @@
 # ==============================================================================
-# ماہی (mahi.iso) — Complete Debian Package Manifest
+# ماہی (mahi-live.iso and mahi-installer.iso) — Complete Debian Package Manifest
 # Kernel, Firmware, Performance, Offensive Security, Dual GUI/CLI, Tri-Lingual
 # ==============================================================================
 
@@ -121,6 +121,10 @@ lsof
 # --- Dual GUI Desktop (XFCE4) + CLI/TUI Parity ---
 xserver-xorg
 xinit
+x11-xkb-utils
+xfconf
+open-vm-tools-desktop
+fonts-dejavu-core
 lightdm
 lightdm-gtk-greeter
 plymouth
@@ -155,19 +159,12 @@ xsel
 
 # --- Tri-Lingual (English / اردو / Roman Urdu) Locales, RTL, Fonts & Input ---
 locales
-ibus
-ibus-m17n
 m17n-db
-im-config
 fonts-noto-core
 fonts-noto-ui-core
 # Note: fonts-noto-nastaliq-urdu is not a separate package in bookworm;
 # fonts-noto-core (above) ships NotoNastaliqUrdu-Regular.ttf and NotoNastaliqUrdu-Bold.ttf
 fonts-hosny-amiri
 fonts-firacode
-fonts-dejavu-core
 libharfbuzz0b
 libfribidi0
-
-# --- Calamares Disk Installer (live + installer combo) ---
-calamares-settings-debian

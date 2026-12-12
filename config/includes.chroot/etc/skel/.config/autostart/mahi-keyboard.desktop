@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MAHI keyboard layouts
+Exec=/usr/local/bin/mahi-lang --keyboard
+OnlyShowIn=XFCE;
+Terminal=false

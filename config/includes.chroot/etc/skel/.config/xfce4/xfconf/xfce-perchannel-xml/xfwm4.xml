@@ -3,13 +3,9 @@
   <property name="general" type="empty">
     <property name="workspace_count" type="int" value="4"/>
     <property name="use_compositing" type="bool" value="true"/>
-    <property name="theme" type="string" value="Default-xhdpi"/>
-    <property name="title_font" type="string" value="Noto Sans Bold 10"/>
-    <property name="workspace_names" type="array">
-      <value type="string" value="1: Ops"/>
-      <value type="string" value="2: Recon"/>
-      <value type="string" value="3: Web"/>
-      <value type="string" value="4: AI"/>
-    </property>
+    <property name="theme" type="string" value="Default"/>
+    <property name="title_font" type="string" value="Noto Sans Semi-Bold 10"/>
+    <property name="placement_mode" type="string" value="center"/>
+    <property name="placement_ratio" type="int" value="100"/>
   </property>
 </channel>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ماہی (mahi.iso) — Production Debian live-build x86_64 ISO Builder
+# ماہی Live and Installer — Production Debian live-build x86_64 ISO Builder
 # Dual GUI (XFCE4) + Pure CLI (Headless) | Tri-Lingual (EN / اردو / Roman Urdu)
 # ==============================================================================
 set -Eeuo pipefail
@@ -13,11 +13,25 @@ DEBIAN_DIST="${DEBIAN_DIST:-bookworm}"
 DEBIAN_ARCH="${DEBIAN_ARCH:-amd64}"
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian/}"
 DEBIAN_SECURITY_MIRROR="${DEBIAN_SECURITY_MIRROR:-http://security.debian.org/debian-security/}"
-ISO_OUTPUT="${ISO_OUTPUT:-${PROJECT_ROOT}/mahi.iso}"
-CLEAN_BEFORE_BUILD="${CLEAN_BEFORE_BUILD:-1}"
+if (( $# > 1 )); then echo "Usage: bash build.sh [all|live|installer]" >&2; exit 2; fi
+EDITION="${1:-all}"
+case "$EDITION" in
+    all)
+        if [[ -n "${ISO_OUTPUT:-}" ]]; then
+            echo "Use ISO_OUTPUT with one edition at a time." >&2
+            exit 2
+        fi
+        bash "$PROJECT_ROOT/build.sh" live
+        exec bash "$PROJECT_ROOT/build.sh" installer
+        ;;
+    live|installer) ;;
+    -h|--help) echo "Usage: bash build.sh [all|live|installer]"; exit 0 ;;
+    *) echo "Unknown edition: $EDITION (expected all, live or installer)" >&2; exit 2 ;;
+esac
+ISO_OUTPUT="$(realpath -m "${ISO_OUTPUT:-$PROJECT_ROOT/mahi-$EDITION.iso}")"
 
 # Logging setup — every build step gets both a master log and per-step logs
-TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
+TIMESTAMP="$EDITION-$(date +%Y%m%d-%H%M%S)"
 LOG_DIR="${PROJECT_ROOT}/logs"
 mkdir -p "${LOG_DIR}"
 MASTER_LOG="${LOG_DIR}/build-${TIMESTAMP}.log"
@@ -104,7 +118,7 @@ preflight_checks() {
         exit 1
     fi
 
-    local required_cmds=(lb debootstrap mksquashfs xorriso ffmpeg python3)
+    local required_cmds=(lb debootstrap mksquashfs xorriso ffmpeg python3 grub-mkfont grub-script-check lsinitramfs)
     local missing=()
     for cmd in "${required_cmds[@]}"; do
         if ! command -v "${cmd}" >/dev/null 2>&1; then
@@ -115,7 +129,7 @@ preflight_checks() {
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_err "Missing required host build packages for commands: ${missing[*]}"
         echo "Install them on Debian 12/13 (or a Debian WSL2 distro) with:"
-        echo "  sudo apt-get update && sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin mtools dosfstools ffmpeg python3 python3-pil"
+        echo "  sudo apt-get update && sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin mtools dosfstools ffmpeg python3 python3-pil fonts-dejavu-core initramfs-tools-core zstd"
         exit 1
     fi
 
@@ -148,85 +162,18 @@ preflight_checks() {
         log_warn "Less than 15 GB free (${avail_gb} GB). Debian live-build typically needs 18-25 GB."
     fi
 
-    # Ensure execute bits on hooks and scripts
-    chmod +x "${PROJECT_ROOT}/scripts/"*.sh "${PROJECT_ROOT}/scripts/"*.py 2>/dev/null || true
-    chmod +x "${PROJECT_ROOT}/config/hooks/live/"*.hook.chroot 2>/dev/null || true
-    chmod +x "${PROJECT_ROOT}/config/includes.chroot/usr/local/bin/"* 2>/dev/null || true
-    log_ok "Preflight checks and executable permissions verified."
+    log_ok "Preflight checks passed."
 }
 
 prepare_assets() {
-    mkdir -p "${PROJECT_ROOT}/assets"
-    mkdir -p "${PROJECT_ROOT}/config/includes.chroot/usr/share/pixmaps/mahi"
-    mkdir -p "${PROJECT_ROOT}/config/includes.chroot/usr/share/backgrounds/mahi"
-    mkdir -p "${PROJECT_ROOT}/config/includes.chroot/usr/share/icons/hicolor/256x256/apps"
-    mkdir -p "${PROJECT_ROOT}/config/bootloaders/grub-pc/theme"
-    mkdir -p "${PROJECT_ROOT}/config/bootloaders/grub-efi/theme"
-
-    # Generate abyssal teal & cyan default PNGs if user has not dropped in custom assets yet
-    if [[ ! -f "${PROJECT_ROOT}/assets/mahi-logo.png" || ! -f "${PROJECT_ROOT}/assets/mahi-wallpaper.png" ]]; then
-        log_warn "One or more PNG assets missing in assets/. Running procedural generator for missing files..."
-        python3 "${PROJECT_ROOT}/scripts/generate-default-assets.py" --assets-dir "${PROJECT_ROOT}/assets"
+    if [[ ! -f "$PROJECT_ROOT/assets/mahi-logo.png" || ! -f "$PROJECT_ROOT/assets/mahi-wallpaper.png" ]]; then
+        python3 "$PROJECT_ROOT/scripts/generate-default-assets.py" --assets-dir "$PROJECT_ROOT/assets"
     fi
-
-    # Optional dedicated small-icon art (clean mark, no wordmark) for contexts where a
-    # logo+wordmark lockup would be illegible: XDG notification icon, GRUB's 128x128
-    # boot-menu icon. Falls back to mahi-logo.png when the user hasn't dropped one in.
-    icon_src="${PROJECT_ROOT}/assets/mahi-logo.png"
-    if [[ -f "${PROJECT_ROOT}/assets/mahi-icon.png" ]]; then
-        icon_src="${PROJECT_ROOT}/assets/mahi-icon.png"
-    fi
-
-    # Optional dedicated login/boot backdrop, distinct from the XFCE desktop wallpaper,
-    # for LightDM's greeter and GRUB's full-screen background. Falls back to
-    # mahi-wallpaper.png when the user hasn't dropped one in.
-    login_src="${PROJECT_ROOT}/assets/mahi-wallpaper.png"
-    if [[ -f "${PROJECT_ROOT}/assets/mahi-login.png" ]]; then
-        login_src="${PROJECT_ROOT}/assets/mahi-login.png"
-    fi
-
-    # Inject mahi-logo.png into LightDM avatar/.face, XFCE Whisker Menu, and fastfetch
-    # (wordmark reads fine at the sizes these are shown)
-    cp -f "${PROJECT_ROOT}/assets/mahi-logo.png" \
-        "${PROJECT_ROOT}/config/includes.chroot/usr/share/pixmaps/mahi/mahi-logo.png"
-
-    # Inject the small-icon source into the XDG icon theme and GRUB's boot-menu icon
-    cp -f "${icon_src}" \
-        "${PROJECT_ROOT}/config/includes.chroot/usr/share/icons/hicolor/256x256/apps/mahi-logo.png"
-    cp -f "${icon_src}" \
-        "${PROJECT_ROOT}/config/bootloaders/grub-pc/theme/mahi-logo.png"
-    cp -f "${icon_src}" \
-        "${PROJECT_ROOT}/config/bootloaders/grub-efi/theme/mahi-logo.png"
-
-    # Inject mahi-wallpaper.png into the XFCE4 desktop background (all workspaces)
-    cp -f "${PROJECT_ROOT}/assets/mahi-wallpaper.png" \
-        "${PROJECT_ROOT}/config/includes.chroot/usr/share/backgrounds/mahi/mahi-wallpaper.png"
-
-    # Inject the login/boot backdrop into LightDM's greeter background and GRUB's
-    # full-screen background
-    cp -f "${login_src}" \
-        "${PROJECT_ROOT}/config/includes.chroot/usr/share/backgrounds/mahi/mahi-login.png"
-    cp -f "${login_src}" \
-        "${PROJECT_ROOT}/config/bootloaders/grub-pc/theme/background.png"
-    cp -f "${login_src}" \
-        "${PROJECT_ROOT}/config/bootloaders/grub-efi/theme/background.png"
-
-    # Keep GRUB EFI theme synced with GRUB PC theme
-    cp -f "${PROJECT_ROOT}/config/bootloaders/grub-pc/theme/theme.txt" \
-        "${PROJECT_ROOT}/config/bootloaders/grub-efi/theme/theme.txt"
-
-    # Licensing policy: never embed proprietary burpsuite_pro.jar into the ISO.
-    # Users supply their own licensed JAR at runtime via `sudo burp-cli install-jar <path>`.
-    rm -f "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro/"*.jar 2>/dev/null || true
-
-    log_ok "Brand assets staged into chroot and bootloaders."
+    bash "$PROJECT_ROOT/scripts/stage-edition.sh" "$EDITION" "$WORK_DIR"
+    rm -f "${MAHI_CONFIG_DIR}/includes.chroot/opt/burpsuite-pro/"*.jar
 }
 
 configure_live_build() {
-    if [[ "${CLEAN_BEFORE_BUILD}" == "1" ]]; then
-        lb clean --purge || true
-    fi
-
     # Debian live-build configuration for x86_64 BIOS + UEFI hybrid bootable ISO
     lb config noauto \
         --mode debian \
@@ -244,7 +191,7 @@ configure_live_build() {
         --debian-installer none \
         --iso-application "Mahi" \
         --iso-publisher "Mahi" \
-        --iso-volume "MAHI_LIVE" \
+        --iso-volume "MAHI_${EDITION^^}" \
         --image-name "mahi" \
         --bootappend-live "boot=live components hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us quiet splash systemd.unit=graphical.target" \
         --apt-recommends true \
@@ -262,12 +209,51 @@ configure_live_build() {
         --debug
 }
 
+verify_media() {
+    local initrd frame asset theme=usr/share/plymouth/themes/mahi-boot
+    local -a initrds=(binary/live/initrd.img-*)
+    for initrd in "${initrds[@]}"; do
+        lsinitramfs "$initrd" > initrd-files.txt
+        grep -Fxq "$theme/mahi-boot.script" initrd-files.txt
+        grep -Fxq "$theme/logo.png" initrd-files.txt
+        grep -Eq '/plymouth/script.so$' initrd-files.txt
+        # Verify every generated frame survived live-build's final initrd rebuild.
+        for frame in "config/includes.chroot/$theme"/frames/frame_*.png; do
+            grep -Fxq "${frame#config/includes.chroot/}" initrd-files.txt
+        done
+    done
+    local grub=binary/boot/grub
+    for asset in theme.txt mahi-logo.png mahi.pf2 background.png active_c.png active_w.png active_e.png; do
+        test -s "$grub/theme/$asset"
+    done
+    grep -Fq 'source /boot/grub/edition.cfg' "$grub/grub.cfg"
+    if grep -Eq '@(KERNEL|INITRD)_LIVE@' "$grub/edition.cfg"; then
+        log_err "Unresolved boot paths"
+        return 1
+    fi
+    if [[ "$EDITION" == installer ]]; then
+        grep -Fq 'mahi.installer=1' "$grub/edition.cfg"
+        test -x chroot/usr/bin/install-debian
+        test -s chroot/home/mahi/.config/autostart/mahi-installer.desktop
+        grep -Fxq 'username: mahi' chroot/etc/calamares/modules/removeuser.conf
+        grep -Eq '^[[:space:]]*-[[:space:]]+removeuser[[:space:]]*$' chroot/etc/calamares/settings.conf
+        test -s chroot/etc/calamares/modules/users.conf
+        test -x chroot/usr/local/bin/mahi-trust-calamares-icon
+        test -s chroot/etc/xdg/autostart/mahi-trust-calamares-icon.desktop
+        test ! -e chroot/etc/skel/.config/autostart/mahi-installer.desktop
+    else
+        grep -Fq 'MAHI Live' "$grub/edition.cfg"
+        test ! -e chroot/usr/bin/install-debian
+        test ! -e chroot/usr/bin/calamares
+    fi
+}
+
 finalize_iso() {
     local built_iso=""
-    for candidate in "${PROJECT_ROOT}/mahi-amd64.hybrid.iso" \
-                     "${PROJECT_ROOT}/live-image-amd64.hybrid.iso" \
-                     "${PROJECT_ROOT}/binary.hybrid.iso" \
-                     "${PROJECT_ROOT}"/*.hybrid.iso; do
+    for candidate in "mahi-amd64.hybrid.iso" \
+                     "live-image-amd64.hybrid.iso" \
+                     "binary.hybrid.iso" \
+                     *.hybrid.iso; do
         if [[ -f "${candidate}" ]]; then
             built_iso="${candidate}"
             break
@@ -276,7 +262,7 @@ finalize_iso() {
 
     if [[ -z "${built_iso}" || ! -f "${built_iso}" ]]; then
         log_err "Expected hybrid ISO not found after lb build!"
-        ls -la "${PROJECT_ROOT}"
+        ls -la "$WORK_DIR"
         exit 1
     fi
 
@@ -285,7 +271,7 @@ finalize_iso() {
 
     local iso_size
     iso_size="$(du -h "${ISO_OUTPUT}" | awk '{print $1}')"
-    cat > "${LOG_DIR}/build-summary.txt" <<EOF
+    cat > "${LOG_DIR}/build-summary-$EDITION.txt" <<EOF
 OS Name      : ماہی
 ISO Path     : ${ISO_OUTPUT}
 ISO Size     : ${iso_size}
@@ -299,20 +285,34 @@ EOF
     log_ok "ماہی ISO build complete!"
     log_ok "Output  : ${ISO_OUTPUT} (${iso_size})"
     log_ok "SHA256  : $(cat "${ISO_OUTPUT}.sha256")"
-    log_ok "Summary : ${LOG_DIR}/build-summary.txt"
-    log_ok "Test GUI: bash ./run-qemu.sh"
-    log_ok "Test CLI: bash ./run-qemu.sh --cli"
+    log_ok "Summary : ${LOG_DIR}/build-summary-$EDITION.txt"
+    log_ok "Test: bash ./run-qemu.sh --iso $ISO_OUTPUT"
     log_ok "=============================================================="
 }
 
 main() {
     banner
     run_step "01-preflight" preflight_checks
+    mkdir -p "$PROJECT_ROOT/build"
+    WORK_DIR="$(mktemp -d "$PROJECT_ROOT/build/$EDITION.XXXXXXXX")"
+    export MAHI_CONFIG_DIR="$WORK_DIR/config"
+    log_step "Building $EDITION in $WORK_DIR"
+    cd "$WORK_DIR"
     run_step "02-assets" prepare_assets
     run_step "03-plymouth-video" bash "${PROJECT_ROOT}/scripts/build-plymouth-from-video.sh"
     run_step "04-lb-config" configure_live_build
     run_step "05-lb-build" lb build
-    run_step "06-finalize" finalize_iso
+    run_step "06-verify" verify_media
+    run_step "07-finalize" finalize_iso
+    if [[ "${KEEP_BUILD:-0}" != 1 ]]; then
+        lb clean --purge
+        cd "$PROJECT_ROOT"
+        # Remove only the generated config and small files. Never recursively
+        # delete a chroot that might still contain a mounted filesystem.
+        rm -rf "$MAHI_CONFIG_DIR"
+        rm -f "$WORK_DIR/initrd-files.txt"
+        rmdir "$WORK_DIR" 2>/dev/null || true
+    fi
 }
 
 main "$@"

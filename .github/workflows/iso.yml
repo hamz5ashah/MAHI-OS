@@ -15,7 +15,13 @@ concurrency:
 
 jobs:
   build-and-smoke-iso:
-    name: Build Debian 12 ISO & QEMU Smoke Test (BIOS + UEFI)
+    name: Debian 12 / ${{ matrix.edition }}
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [live, installer]
+    env:
+      EDITION: ${{ matrix.edition }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -36,7 +42,7 @@ jobs:
           echo "=== Disk usage after cleanup ==="
           df -h /
 
-      - name: Build mahi.iso inside privileged Debian 12 container
+      - name: Build and verify the selected edition in Debian 12
         run: |
           set -euo pipefail
           mkdir -p logs
@@ -44,7 +50,7 @@ jobs:
           docker run --rm --privileged \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
-            -e DEBIAN_FRONTEND=noninteractive \
+            -e EDITION -e DEBIAN_FRONTEND=noninteractive \
             debian:12 \
             bash -Eeuo pipefail -c '
               echo "=== Container OS & Mount Info ==="
@@ -54,29 +60,30 @@ jobs:
               apt-get install -y --no-install-recommends \
                 live-build debootstrap squashfs-tools xorriso \
                 isolinux syslinux-common grub-pc-bin grub-efi-amd64-bin \
-                mtools dosfstools ffmpeg imagemagick \
+                mtools dosfstools ffmpeg imagemagick fonts-dejavu-core initramfs-tools-core zstd \
                 python3 python3-pil ca-certificates gnupg cpio gzip xz-utils
               dpkg -s live-build | grep -E "^(Package|Version):"
-              bash ./build.sh
-              ls -lh /work/binary/live/initrd.img-* /work/mahi.iso /work/mahi.iso.sha256
-              cat /work/mahi.iso.sha256
+              bash ./build.sh "$EDITION"
+              sha256sum -c "mahi-$EDITION.iso.sha256"
             ' || BUILD_STATUS=$?
 
           # Ensure runner user can read/write logs and upload artifacts even if container exited early.
           sudo chown -R "$(id -u):$(id -g)" logs || true
           sudo chmod -R a+rX logs || true
-          if [[ -f mahi.iso ]]; then
-            sudo chown "$(id -u):$(id -g)" mahi.iso mahi.iso.sha256 || true
+          if [[ -f mahi-${EDITION}.iso ]]; then
+            sudo chown "$(id -u):$(id -g)" mahi-${EDITION}.iso mahi-${EDITION}.iso.sha256 || true
           fi
           exit "${BUILD_STATUS}"
 
       - name: Install QEMU and OVMF on runner for ISO smoke tests
+        if: matrix.edition == 'live'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
 
       - name: Run headless QEMU ISO smoke tests (BIOS and UEFI)
+        if: matrix.edition == 'live'
         run: |
           set -euo pipefail
           mkdir -p logs
@@ -100,7 +107,7 @@ jobs:
           BIOS_RC=0
           echo "--- Running Legacy BIOS (SeaBIOS) ISO smoke test ---"
           bash ./scripts/smoke-test-iso.sh \
-            --iso ./mahi.iso \
+            --iso ./mahi-${EDITION}.iso \
             --timeout "${SMOKE_TIMEOUT}" \
             --log logs/smoke-test-bios.log \
             --summary logs/smoke-summary-bios.json || BIOS_RC=$?
@@ -108,7 +115,7 @@ jobs:
           UEFI_RC=0
           echo "--- Running UEFI (OVMF) ISO smoke test ---"
           bash ./scripts/smoke-test-iso.sh \
-            --iso ./mahi.iso \
+            --iso ./mahi-${EDITION}.iso \
             --uefi \
             --timeout "${SMOKE_TIMEOUT}" \
             --log logs/smoke-test-uefi.log \
@@ -141,18 +148,19 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mahi-iso-logs-${{ github.run_id }}
+          name: mahi-${{ matrix.edition }}-logs-${{ github.run_id }}
           path: logs/
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload mahi.iso and SHA256 checksum
+      - name: Upload ISO and SHA256 checksum
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mahi-iso-${{ github.run_id }}
+          compression-level: 0
+          name: mahi-${{ matrix.edition }}-iso-${{ github.run_id }}
           path: |
-            mahi.iso
-            mahi.iso.sha256
+            mahi-${{ matrix.edition }}.iso
+            mahi-${{ matrix.edition }}.iso.sha256
           if-no-files-found: error
           retention-days: 14

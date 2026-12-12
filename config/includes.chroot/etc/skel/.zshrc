@@ -1,6 +1,6 @@
 # ==============================================================================
 # ماہی — Power Zsh Configuration (Active in QTerminal and Pure CLI TTY1-TTY6)
-# Ethereal Abyssal Teal & Luminous Ice-Cyan Two-Line Prompt
+# Compact shell prompt for desktop and serial sessions
 # ==============================================================================
 
 # Load user's selected tri-lingual locale/direction if configured
@@ -32,12 +32,13 @@ bindkey '^[[3~' delete-char
 bindkey '^[[1;5C' forward-word
 bindkey '^[[1;5D' backward-word
 
-# Two-line luminous cyan Kali-inspired prompt:
-# ┌──(mahi㉿ماہی)-[~]
-# └─$
-setopt PROMPT_SUBST
-PROMPT=$'%F{51}┌──(%F{87}%n%F{51}㉿%F{51}ماہی%F{51})-[%F{195}%~%F{51}]\n%F{51}└─%F{87}$%f '
-RPROMPT=$'%F{37}[%*]%f'
+# A short left-to-right prompt keeps command editing stable on both virtual
+# consoles and graphical terminals, including when the UI language is Urdu.
+PROMPT='%B%F{cyan}%n@%m%f%b %F{blue}%2~%f %(?.%F{green}.%F{red})%#%f '
+RPROMPT=''
+if [[ "$TERM" == dumb ]]; then
+    PROMPT='%n@%m %2~ %# '
+fi
 
 # Plugins: Autosuggestions & Syntax Highlighting
 [ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ] && \

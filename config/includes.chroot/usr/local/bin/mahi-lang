@@ -5,7 +5,7 @@ Supports English (en), اردو (ur, RTL), and Roman Urdu (roman-ur).
 Works seamlessly in both CLI (--set, --cycle, --current, --panel) and GUI/TUI menus.
 
 Scope of switching (verified on Debian 12 bookworm):
-  - Applied immediately: ~/.config/mahi/lang & lang.env, active IBus/XKB keyboard
+  - Applied immediately: ~/.config/mahi/lang & lang.env, active XKB keyboard
     engine, XFCE panel language badge (genmon-10), and localized Mahi app &
     Calamares installer launchers (~/.local/share/applications and ~/Desktop/install-debian.desktop
     with XFCE gio trust checksum refresh).
@@ -140,6 +140,10 @@ def update_user_desktop_entries(catalog: dict, home_dir: Path | None = None) -> 
         ),
     }
 
+    # Switching language on Live or on an installed system must not add an installer.
+    if not shutil.which("install-debian") and not (home / "Desktop/install-debian.desktop").exists():
+        del entries["install-debian.desktop"]
+
     for filename, (name, comment, exec_cmd, icon, categories, try_exec) in entries.items():
         lines = [
             "[Desktop Entry]",
@@ -180,33 +184,15 @@ def update_user_desktop_entries(catalog: dict, home_dir: Path | None = None) -> 
         )
 
 
-def _sync_keyboard_engine(lang_code: str, ibus_engine: str) -> None:
-    """Sync active IBus engine (and XKB layout fallback) when running under X11."""
-    if not os.environ.get("DISPLAY"):
+def _sync_keyboard_engine(lang_code: str) -> None:
+    """Use one XKB group toggle for both desktop startup and language changes."""
+    if not os.environ.get("DISPLAY") or not shutil.which("setxkbmap"):
         return
-    if shutil.which("ibus"):
-        subprocess.run(
-            ["ibus", "engine", ibus_engine],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    # Keep XKB layout group aligned as fallback if IBus is unavailable
-    if shutil.which("setxkbmap"):
-        if lang_code == "ur":
-            subprocess.run(
-                ["setxkbmap", "-layout", "pk,us", "-variant", "urd-phonetic,", "-option", "grp:alt_shift_toggle"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        else:
-            subprocess.run(
-                ["setxkbmap", "-layout", "us,pk", "-variant", ",urd-phonetic", "-option", "grp:alt_shift_toggle"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+    layouts, variants = ("pk,us", "urd-phonetic,") if lang_code == "ur" else ("us,pk", ",urd-phonetic")
+    subprocess.run(
+        ["setxkbmap", "-layout", layouts, "-variant", variants, "-option", "grp:alt_shift_toggle"],
+        check=False,
+    )
 
 
 def _refresh_panel_badge() -> None:
@@ -249,9 +235,7 @@ def apply_language(lang_code: str, quiet: bool = False) -> dict:
             stderr=subprocess.DEVNULL,
         )
 
-    # Switch active IBus engine + XKB fallback if running in X11
-    ibus_engine = catalog.get("ibus_engine", "xkb:us::eng")
-    _sync_keyboard_engine(lang_code, ibus_engine)
+    _sync_keyboard_engine(lang_code)
 
     # Sync desktop entries and refresh XFCE panel badge
     update_user_desktop_entries(catalog)
@@ -268,7 +252,7 @@ def apply_language(lang_code: str, quiet: bool = False) -> dict:
         print(f"\033[1;36m[{title}]\033[0m {body}")
         print(f"  Code      : {lang_code} ({catalog.get('native_name')})")
         print(f"  Locale    : {locale_val} | Direction: {gtk_dir.upper()}")
-        print(f"  IBus      : {ibus_engine} (toggle US / Urdu Phonetic anytime with Alt+Shift)")
+        print("  Keyboard  : Alt+Shift switches between US and Urdu Phonetic")
         print("  Scope     : Mahi launchers, panel badge, and keyboard updated now;")
         print("              open a new terminal/app (or re-login) for LANG/RTL changes in upstream GTK/XFCE apps.")
     return catalog
@@ -391,7 +375,7 @@ def main() -> None:
         prog="mahi-lang",
         description=(
             "ماہی Tri-Lingual System Switcher (English, اردو, Roman Urdu). "
-            "Updates Mahi app/installer launchers, panel badge, and keyboard/IBus engine immediately; "
+            "Updates Mahi app/installer launchers, panel badge, and XKB keyboard layout immediately; "
             "upstream GTK/XFCE apps require a new window or re-login for LANG/RTL changes."
         ),
     )
@@ -401,7 +385,12 @@ def main() -> None:
     parser.add_argument("--list", action="store_true", help="List supported languages")
     parser.add_argument("--gui", action="store_true", help="Open GUI selector (falls back to TUI)")
     parser.add_argument("--panel", action="store_true", help="Output XFCE genmon XML badge")
+    parser.add_argument("--keyboard", action="store_true", help="Restore the saved XKB layouts")
     args = parser.parse_args()
+
+    if args.keyboard:
+        _sync_keyboard_engine(get_current_lang())
+        return
 
     if args.panel:
         print_panel_badge()

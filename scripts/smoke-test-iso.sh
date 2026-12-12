@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ماہی (mahi.iso) — Headless QEMU Runtime ISO Smoke Test (CI-Ready)
+# ماہی (mahi-live.iso) — Headless QEMU Runtime ISO Smoke Test (CI-Ready)
 #
-# Boots mahi.iso headless under QEMU (--cli serial console, COM1 115200 8N1),
-# selects "ماہی Live (Pure CLI / Headless)" in GRUB, logs into the live session
+# Boots mahi-live.iso headless under QEMU (--cli serial console, COM1 115200 8N1),
+# selects "MAHI Live (Pure CLI / Headless)" in GRUB, logs into the live session
 # as mahi/mahi, and runs ALL runtime assertions (never short-circuiting after
 # login):
 #   1. Live boot reaches serial login prompt (`mahi login:`)
@@ -13,7 +13,7 @@
 #   5. `ssh.service` is disabled and inactive
 #   6. `passwd -S root` reports `root L` (root account locked)
 #   7. `50-mahi-hardening.conf` enforces root/password/kbd-interactive auth off
-#   8. Calamares `install-debian.desktop` + `removeuser.conf` + `settings.conf`
+#   8. Live media excludes Calamares and its launchers
 #   9. Plymouth default theme `mahi-boot` + descriptor + frames present
 #  10. LightDM `user-session=xfce` + live `autologin-user=mahi` configured
 #  11. `mahi-lang --set ur` succeeds (`mahi-lang --current` == `ur`, RTL env set)
@@ -28,7 +28,7 @@
 set -Eeuo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ISO_PATH="${PROJECT_ROOT}/mahi.iso"
+ISO_PATH="${PROJECT_ROOT}/mahi-live.iso"
 TIMEOUT_SEC="240"
 RAM_MB="2048"
 CPUS="2"
@@ -41,7 +41,7 @@ usage() {
 Usage: bash ./scripts/smoke-test-iso.sh [OPTIONS]
 
 Options:
-  --iso <path>       Path to mahi.iso (default: ./mahi.iso)
+  --iso <path>       Path to mahi-live.iso (default: ./mahi-live.iso)
   --timeout <sec>    Overall boot + assertion timeout in seconds (default: 240)
   --ram <MB>         Guest RAM in MB (default: 2048)
   --cpus <N>         Guest vCPU count (default: 2)
@@ -250,7 +250,7 @@ harness = SerialHarness(qemu_cmd, timeout_sec, log_path)
 results: list[sh.CheckResult] = []
 
 try:
-    # Step 1: Select GRUB entry #2 ("ماہی Live (Pure CLI / Headless)") once GRUB appears on serial
+    # Step 1: Select GRUB entry #2 ("MAHI Live (Pure CLI / Headless)") once GRUB appears on serial
     grub_match = harness.wait_for(r"GNU GRUB|Pure CLI|Use the .* keys|boot:", step_timeout=45.0 * step_scale)
     if grub_match:
         print("[smoke] GRUB menu detected on serial; selecting entry #2 (Pure CLI / Headless)...")

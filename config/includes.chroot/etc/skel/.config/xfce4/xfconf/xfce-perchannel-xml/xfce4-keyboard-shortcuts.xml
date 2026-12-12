@@ -5,6 +5,9 @@
       <property name="override" type="bool" value="true"/>
       <!-- Super+Return: QTerminal -->
       <property name="&lt;Super&gt;Return" type="string" value="qterminal"/>
+      <property name="&lt;Primary&gt;&lt;Alt&gt;t" type="string" value="qterminal"/>
+      <property name="&lt;Alt&gt;F2" type="string" value="xfce4-appfinder --collapsed"/>
+      <property name="&lt;Super&gt;space" type="string" value="xfce4-popup-whiskermenu"/>
       <!-- Super+E: Thunar File Manager -->
       <property name="&lt;Super&gt;e" type="string" value="thunar"/>
       <!-- Super+L: Tri-Lingual Switcher GUI -->

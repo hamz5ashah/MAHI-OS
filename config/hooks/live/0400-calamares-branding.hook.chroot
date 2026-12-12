@@ -119,7 +119,7 @@ fi
 #      still allowing the installing user to choose `mahi` with their own password.
 CALAMARES_SETTINGS="/etc/calamares/settings.conf"
 if [[ -f "${CALAMARES_SETTINGS}" && -d /etc/calamares/modules ]]; then
-    if find /usr/lib /usr/lib64 -path '*/calamares/modules/removeuser/module.desc' 2>/dev/null | grep -q .; then
+    if [[ -n "$(find /usr/lib -path '*/calamares/modules/removeuser/module.desc' -print -quit)" ]]; then
         cat > /etc/calamares/modules/removeuser.conf <<'EOF'
 ---
 username: mahi
@@ -164,7 +164,8 @@ with open(path, "w", encoding="utf-8") as f:
 print("[Hook 0400] Scheduled Calamares removeuser (username: mahi) before users under - exec: in settings.conf.")
 PYEOF
     else
-        echo "[Hook 0400] warning: Calamares removeuser module not found; skipping removeuser.conf"
+        echo "[Hook 0400] Missing removeuser module" >&2
+        exit 1
     fi
 fi
 
@@ -262,4 +263,19 @@ else
     echo "[Hook 0400] /etc/calamares/modules/users.conf not present; skipping defaultGroups patch."
 fi
 
+# Keep the graphical installer in the removable session only. Calamares
+# removes this home before creating the permanent account from /etc/skel.
+test -x /usr/bin/install-debian
+test -f /etc/calamares/modules/removeuser.conf
+mkdir -p /home/mahi/.config/autostart
+cat > /home/mahi/.config/autostart/mahi-installer.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Install MAHI
+OnlyShowIn=XFCE;
+TryExec=/usr/bin/install-debian
+Exec=/bin/sh -c "grep -Fqw mahi.installer=1 /proc/cmdline && exec /usr/bin/install-debian"
+Terminal=false
+EOF
+chown -R mahi:mahi /home/mahi/.config/autostart
 echo "[Hook 0400] Calamares installer branding complete."

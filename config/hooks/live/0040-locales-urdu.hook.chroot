@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # ماہی Chroot Hook 0040 — Tri-Lingual Locales (en_US.UTF-8 + ur_PK.UTF-8),
-# Urdu Nastaliq/Amiri Fonts & IBus/XKB Keyboard Switching (Alt+Shift)
+# Urdu Nastaliq/Amiri Fonts & XKB Keyboard Switching (Alt+Shift)
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -25,46 +25,11 @@ XKBOPTIONS="grp:alt_shift_toggle,grp_led:scroll"
 BACKSPACE="guess"
 EOF
 
-# 3. Export IBus environment globally so GTK/Qt/X11 apps share IBus engines
-cat > /etc/profile.d/mahi-i18n.sh <<'EOF'
-export GTK_IM_MODULE=ibus
-export QT_IM_MODULE=ibus
-export XMODIFIERS=@im=ibus
-export MAHI_I18N_DIR=/opt/mahi-i18n
-EOF
-chmod 0644 /etc/profile.d/mahi-i18n.sh
+# One keyboard backend for GTK, Qt and the XFCE panel. The session restores
+# the selected primary language after live-config sets the initial layout.
+echo 'export MAHI_I18N_DIR=/opt/mahi-i18n' > /etc/profile.d/mahi-i18n.sh
 
-# 4. Pre-seed dconf defaults for IBus engines:
-#    (1) English US / Roman Urdu (Latin): xkb:us::eng
-#    (2) Urdu Phonetic (XKB):             xkb:pk:urd-phonetic:urd
-#    (3) Urdu Phonetic (IBus m17n):       m17n:ur:phonetic
-#    Note: Verified directly in Debian 12 (bookworm) m17n-db 1.8.0-5:
-#    /usr/share/m17n/ur-phonetic.mim is the only Urdu .mim shipped, and it is a
-#    single-key phonetic Urdu layout (not a multi-letter Roman-to-Urdu word
-#    transliterator). Roman Urdu mode therefore stays on xkb:us::eng, and
-#    Alt+Shift cycles between Latin and Urdu Phonetic input.
-mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
-cat > /etc/dconf/profile/user <<'EOF'
-user-db:user
-system-db:local
-EOF
-
-cat > /etc/dconf/db/local.d/00-mahi-ibus <<'EOF'
-[desktop/ibus/general]
-preload-engines=['xkb:us::eng', 'xkb:pk:urd-phonetic:urd', 'm17n:ur:phonetic']
-use-system-keyboard-layout=false
-use-global-engine=true
-
-[desktop/ibus/general/hotkey]
-triggers=['<Alt>Shift_L', '<Alt>Shift_R']
-next-engine=['<Alt>Shift_L', '<Alt>Shift_R']
-EOF
-
-if command -v dconf >/dev/null 2>&1; then
-    dconf update || true
-fi
-
-# 5. Rebuild Fontconfig cache so Noto Nastaliq Urdu, Amiri, and Fira Code register immediately
+# 3. Rebuild Fontconfig cache so Noto Nastaliq Urdu, Amiri, and Fira Code register immediately
 fc-cache -fv >/dev/null 2>&1 || true
 
-echo "[Hook 0040] Tri-lingual locales, fonts, and IBus/XKB configuration complete."
+echo "[Hook 0040] Tri-lingual locales, fonts, and XKB configuration complete."

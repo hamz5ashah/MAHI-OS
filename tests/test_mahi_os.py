@@ -198,37 +198,29 @@ class TestSyntaxAndSchemas(unittest.TestCase):
         self.assertNotIn("lb config --help", build_sh)
 
     def test_bootloaders_use_live_build_placeholders(self) -> None:
-        for rel in ("config/bootloaders/grub-pc/grub.cfg", "config/bootloaders/grub-efi/grub.cfg"):
-            grub_cfg = (ROOT / rel).read_text(encoding="utf-8")
-            with self.subTest(cfg=rel):
-                for expected in (
-                    "ماہی Live (GUI Desktop)",
-                    "ماہی Live (Pure CLI / Headless)",
-                    "ماہی Persistent (GUI)",
-                    "ماہی Forensic (CLI / Read-Only)",
-                    "systemd.unit=graphical.target",
-                    "systemd.unit=multi-user.target",
-                    "@KERNEL_LIVE@",
-                    "@INITRD_LIVE@",
-                    "findiso=${iso_path}",
-                    'if [ "${grub_platform}" = "efi" ]',
-                    "insmod serial",
-                    "terminal_output gfxterm",
-                    "serial --unit=0 --speed=115200",
-                    "terminal_input --append serial",
-                    "terminal_output --append serial",
-                    "/boot/grub/i386-pc/unicode.pf2",
-                ):
-                    self.assertIn(expected, grub_cfg)
-                # Ensure gfxterm switches off console BEFORE serial is appended (prevents hidden/garbled screen)
-                self.assertLess(
-                    grub_cfg.index("terminal_output gfxterm"),
-                    grub_cfg.index("terminal_output --append serial"),
-                )
-                self.assertNotIn("linux /live/vmlinuz ", grub_cfg)
-                self.assertNotIn("initrd /live/initrd.img", grub_cfg)
-
-        iso_cfg = (ROOT / "config" / "bootloaders" / "isolinux" / "live.cfg.in").read_text(encoding="utf-8")
+        # Debian 12 shares grub-pc/grub.cfg across BIOS and UEFI.
+        grub = (ROOT / "config/bootloaders/grub-pc/grub.cfg").read_text(encoding="ascii")
+        for line in ('if [ "${grub_platform}" = "efi" ]', "insmod gfxmenu",
+                     "loadfont /boot/grub/theme/mahi.pf2", "terminal_input --append serial",
+                     "serial --unit=0 --speed=115200", "source /boot/grub/edition.cfg"):
+            self.assertIn(line, grub)
+        self.assertLess(grub.index("terminal_output gfxterm"), grub.index("terminal_output --append serial"))
+        live = (ROOT / "config/editions/live.cfg").read_text(encoding="ascii")
+        installer = (ROOT / "config/editions/installer.cfg").read_text(encoding="ascii")
+        for cfg, count in ((live, 4), (installer, 1)):
+            self.assertEqual(cfg.count("menuentry "), count)
+            self.assertEqual(cfg.count("linux @KERNEL_LIVE@"), count)
+            self.assertEqual(cfg.count("initrd @INITRD_LIVE@"), count)
+            self.assertEqual(cfg.count("findiso=${iso_path}"), count)
+            self.assertIn("systemd.unit=graphical.target", cfg)
+            self.assertNotIn("?", cfg)
+        self.assertIn("MAHI Live (GUI Desktop)", live)
+        self.assertIn("Pure CLI / Headless", live.split("menuentry ")[2])
+        self.assertIn("systemd.unit=multi-user.target", live)
+        self.assertNotIn("mahi.installer", live)
+        self.assertIn("mahi.installer=1", installer)
+        self.assertNotIn("MAHI Live", installer)
+        iso_cfg = (ROOT / "config/bootloaders/isolinux/live.cfg.in").read_text(encoding="ascii")
         self.assertIn("linux @LINUX@", iso_cfg)
         self.assertIn("initrd @INITRD@", iso_cfg)
 
@@ -432,8 +424,8 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             "passwd -S root",
             "mahi-lang --set ur",
             "50-mahi-hardening.conf",
-            "removeuser.conf",
-            "users.conf",
+            "live_without_installer",
+            "MahiAbyssal.colorscheme",
             "mahi-trust-calamares-icon.desktop",
             "plymouth-set-default-theme",
             "autologin-user=mahi",
@@ -458,7 +450,7 @@ class TestSyntaxAndSchemas(unittest.TestCase):
         ]
         for bad in ("fastfetch", "openjdk-21-jre", "radare2", "fonts-noto-nastaliq-urdu"):
             self.assertNotIn(bad, manifest_lines)
-        for good in ("neofetch", "openjdk-17-jre", "fonts-noto-core", "calamares-settings-debian", "m17n-db", "ufw"):
+        for good in ("neofetch", "openjdk-17-jre", "fonts-noto-core", "x11-xkb-utils", "open-vm-tools-desktop", "ufw"):
             self.assertIn(good, manifest_lines)
         self.assertEqual(len(manifest_lines), len(set(manifest_lines)), "Duplicate package entry in mahi.list.chroot")
 
@@ -496,7 +488,9 @@ class TestTriLingualI18n(unittest.TestCase):
 
         hook_text = (HOOKS_DIR / "0040-locales-urdu.hook.chroot").read_text(encoding="utf-8")
         self.assertNotIn("m17n:ur:itrans", hook_text)
-        self.assertIn("m17n:ur:phonetic", hook_text)
+        self.assertNotIn("preload-engines", hook_text)
+        self.assertIn('XKBLAYOUT="us,pk"', hook_text)
+        self.assertIn("grp:alt_shift_toggle", hook_text)
 
     def test_mahi_lang_desktop_localization_uses_install_debian(self) -> None:
         mahi_lang_mod = load_script_as_module(BIN_DIR / "mahi-lang", "mahi_lang_mod")
@@ -744,7 +738,7 @@ class TestRepoHygiene(unittest.TestCase):
         build_sh = (ROOT / "build.sh").read_text(encoding="utf-8")
         self.assertNotIn("cp -f assets/burpsuite_pro.jar", build_sh)
         self.assertNotIn('cp -f "${PROJECT_ROOT}/assets/burpsuite_pro.jar"', build_sh)
-        self.assertIn('rm -f "${PROJECT_ROOT}/config/includes.chroot/opt/burpsuite-pro/"*.jar', build_sh)
+        self.assertIn('rm -f "${MAHI_CONFIG_DIR}/includes.chroot/opt/burpsuite-pro/"*.jar', build_sh)
 
         # Ensure zero *.jar files exist anywhere in the OS tree (no .git dependency)
         skip_dirs = {"node_modules", ".git", "target", ".pytest_cache", "__pycache__"}

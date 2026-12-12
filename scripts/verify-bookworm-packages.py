@@ -50,19 +50,24 @@ def fetch_index(mirror: str, dist: str, arch: str) -> tuple[dict[str, str], dict
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify mahi.list.chroot packages against Debian bookworm index.")
+    config = Path(__file__).resolve().parents[1] / "config"
+    parser = argparse.ArgumentParser(description="Verify both editions against the Debian bookworm index.")
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "config" / "package-lists" / "mahi.list.chroot",
-        help="Path to package list manifest",
+        default=None,
+        help="Check only this package list",
     )
-    parser.add_argument("--mirror", default="http://deb.debian.org/debian", help="Debian mirror URL")
+    parser.add_argument("--mirror", default="https://deb.debian.org/debian", help="Debian mirror URL")
     parser.add_argument("--dist", default="bookworm", help="Debian suite/codename")
     parser.add_argument("--arch", default="amd64", help="Debian architecture")
     args = parser.parse_args()
 
-    pkgs = load_manifest(args.manifest)
+    manifests = [args.manifest] if args.manifest else [
+        config / "package-lists/mahi.list.chroot",
+        config / "editions/installer.list.chroot",
+    ]
+    pkgs = [pkg for path in manifests for pkg in load_manifest(path)]
     duplicates = sorted({p for p in pkgs if pkgs.count(p) > 1})
     packages, provides = fetch_index(args.mirror, args.dist, args.arch)
 
@@ -80,7 +85,7 @@ def main() -> int:
         else:
             missing.append(pkg)
 
-    print(f"Manifest : {args.manifest}")
+    print("Manifests:", *manifests)
     print(f"Suite    : Debian {args.dist} ({args.arch}) via {args.mirror}")
     print(f"Checked  : {len(pkgs)} entries ({found} direct matches, {len(virtual)} virtual, {len(missing)} missing)")
     print("Areas    :", ", ".join(f"{a}={c}" for a, c in area_counts.items()))

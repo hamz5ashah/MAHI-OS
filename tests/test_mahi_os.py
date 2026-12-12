@@ -646,12 +646,13 @@ class TestRepoHygiene(unittest.TestCase):
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("publish_public:", text)
         self.assertIn("default: false", text)
-        self.assertIn("--draft", text)
+        publisher = (ROOT / "scripts" / "release-desktop.py").read_text()
+        self.assertIn("--draft", publisher)
         self.assertIn("contents: read", text)
         self.assertIn("contents: write", text)
         self.assertIn("actions: read", text)
-        self.assertIn("split -b 1900M", text)
-        self.assertIn("2 * 1024 * 1024 * 1024", text)
+        self.assertIn("PART_SIZE = 1900 * 1024**2", publisher)
+        self.assertIn("LIMIT = 2 * 1024**3", publisher)
         # Ensure workflow_dispatch inputs are never interpolated directly into shell run blocks
         run_section = text.split("run: |", 1)[1]
         self.assertNotIn("${{ inputs.", run_section)

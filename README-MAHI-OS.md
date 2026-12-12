@@ -202,3 +202,16 @@ The theme compiler uses `assets/boot-animation.mp4` at 12 fps by default. The bu
 ## 8. Desktop edition
 
 These builds use the desktop package list, with XFCE, developer tools, English and Urdu input, and the MAHI boot theme. The security testing suite and its launchers are excluded. The Live and Installer jobs each upload their own ISO and checksum to GitHub Actions.
+
+## 9. Separate Live and Installer releases
+
+Each completed desktop run produces two distinct downloads. The release workflow verifies each file against its original SHA256 checksum, checks the BIOS and UEFI boot records and inspects the filesystem for the correct launchers, branding and installer settings. It boots both graphical entries in an offline QEMU virtual machine with a disposable blank disk. The checks look for the MAHI wallpaper, the QTerminal colour scheme after Ctrl+Alt+T, and the Calamares welcome page. The test stops before any installation. The workflow verifies both uploaded drafts before publishing either edition.
+
+| Edition | Tag | Download |
+|---|---|---|
+| Live | `desktop-live-YYYY.MM.DD` | `MAHI-Live.iso` |
+| Installer | `desktop-installer-YYYY.MM.DD` | `MAHI-Installer.iso` |
+
+The release tag points to the commit that built the ISO. Each page contains a checksum for that edition only. Files below 2 GiB are uploaded whole. Larger files are split within their own edition, with verification and reassembly instructions on that page.
+
+The **MAHI Desktop separate Live and Installer releases** workflow accepts a successful desktop build run ID, the full source commit and a version. Manual runs create drafts by default. For a reviewed release from a branch named `release/mahi-desktop-YYYY.MM.DD`, updating `.github/desktop-release.json` on that branch starts the same process. The version must match the branch. Set `publish_public` to `true` only for a public release. Reruns can resume an identical verified draft. Any change to the build requires a new version. Use a suffix such as `-2` for a second release on the same date.

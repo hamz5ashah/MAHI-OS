@@ -1,151 +1,97 @@
-name: Publish Mahi OS ISO Release
+name: MAHI Desktop separate Live and Installer releases
 
 on:
+  push:
+    branches:
+      - 'release/mahi-desktop-*'
+    paths:
+      - '.github/desktop-release.json'
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Workflow run ID from iso.yml containing the Live and Installer artifacts'
+        description: Successful desktop build run ID
         required: true
         type: string
-      tag:
-        description: 'Release tag (e.g. v1.0.0)'
+      commit:
+        description: Full commit SHA used to build the images
         required: true
         type: string
-      release_name:
-        description: 'Optional release title (defaults to "Mahi OS <tag>")'
-        required: false
-        default: ''
+      version:
+        description: Version shared by both editions (for example 2026.12.12)
+        required: true
         type: string
       publish_public:
-        description: 'Publish immediately instead of creating a draft release (false = draft by default)'
+        description: Publish both editions after verification
         required: false
         default: false
         type: boolean
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.tag }}
+  group: mahi-desktop-releases
   cancel-in-progress: false
 
 jobs:
-  publish-iso-release:
-    name: Verify, Split (<2 GiB), and Create Draft/Published GitHub Release
+  verify:
+    name: Verify both desktop images
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: write
-      actions: read
+    timeout-minutes: 35
+    outputs:
+      request: ${{ steps.request.outputs.request }}
+      live: ${{ steps.images.outputs.live }}
+      installer: ${{ steps.images.outputs.installer }}
     steps:
-      - name: Verify both editions, split large images and create a release
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm the successful build and exact source revision
+        id: request
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_RUN_ID: ${{ inputs.run_id }}
-          INPUT_TAG: ${{ inputs.tag }}
-          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
-          INPUT_PUBLISH_PUBLIC: ${{ inputs.publish_public }}
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_REQUEST: ${{ toJSON(inputs) }}
+        run: /usr/bin/python3 scripts/release-desktop.py request
+      - name: Install image inspection and graphical boot test tools
         run: |
-          set -Eeuo pipefail
-
-          # 1. Validate all workflow_dispatch inputs strictly (no expression injection)
-          if [[ ! "${INPUT_RUN_ID}" =~ ^[0-9]+$ ]]; then
-            echo "[ERROR] run_id must be a numeric GitHub Actions workflow run ID." >&2
-            exit 1
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xorriso squashfs-tools \
+            qemu-system-x86 python3-pil tesseract-ocr tesseract-ocr-eng acl
+          if [[ -e /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
-          if [[ ! "${INPUT_TAG}" =~ ^v?[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]] || [[ "${INPUT_TAG}" == *".."* ]]; then
-            echo "[ERROR] tag must match ^v?[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ and not contain '..'." >&2
-            exit 1
-          fi
-          if [[ "${INPUT_PUBLISH_PUBLIC}" != "true" && "${INPUT_PUBLISH_PUBLIC}" != "false" ]]; then
-            echo "[ERROR] publish_public must be 'true' or 'false'." >&2
-            exit 1
-          fi
+      - name: Check SHA256, boot records, filesystems and graphical startup
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REQUEST: ${{ steps.request.outputs.request }}
+        run: /usr/bin/python3 scripts/release-desktop.py verify
+      - name: Save graphical boot screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-boot-checks-${{ github.run_id }}
+          path: screens/
+          if-no-files-found: warn
+          retention-days: 14
 
-          TITLE="${INPUT_RELEASE_NAME}"
-          if [[ -z "${TITLE}" ]]; then
-            TITLE="Mahi OS ${INPUT_TAG}"
-          fi
-
-          # Refuse to collide with an existing published/draft release for the same tag
-          if gh release view "${INPUT_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "[ERROR] A release for tag '${INPUT_TAG}' already exists. Choose a new tag or delete the old draft first." >&2
-            exit 1
-          fi
-
-          WORKDIR="${RUNNER_TEMP}/mahi-iso-download"
-          UPLOAD_DIR="${RUNNER_TEMP}/mahi-release-assets"
-          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
-          mkdir -p "${WORKDIR}" "${UPLOAD_DIR}"
-          SPLIT_THRESHOLD_BYTES=$((1900 * 1024 * 1024))
-          GITHUB_ASSET_LIMIT_BYTES=$((2 * 1024 * 1024 * 1024))
-          echo "## MAHI ${INPUT_TAG}" > "$NOTES_FILE"
-          echo "Choose Live to try the desktop or Installer to install to disk." >> "$NOTES_FILE"
-
-          for edition in live installer; do
-            dir="$WORKDIR/$edition"
-            name="mahi-$edition.iso"
-            dest="mahi-$edition-$INPUT_TAG.iso"
-            gh run download "$INPUT_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name "mahi-$edition-iso-$INPUT_RUN_ID" --dir "$dir"
-            test -s "$dir/$name"
-            hash="$(sha256sum "$dir/$name" | cut -d' ' -f1)"
-            grep -Fxq "$hash  $name" "$dir/$name.sha256"
-            printf '%s  %s\n' "$hash" "$dest" > "$UPLOAD_DIR/$dest.sha256"
-            {
-              echo ""
-              echo "### MAHI ${edition^}"
-              echo ""
-              echo '~~~bash'
-              if (( $(stat -c%s "$dir/$name") > SPLIT_THRESHOLD_BYTES )); then
-                split -b 1900M -d -a 2 "$dir/$name" "$UPLOAD_DIR/$dest.part."
-                (cd "$UPLOAD_DIR" && sha256sum "$dest".part.* > "$dest.parts.sha256")
-                test "$(cat "$UPLOAD_DIR/$dest".part.* | sha256sum | cut -d' ' -f1)" = "$hash"
-                echo "sha256sum -c $dest.parts.sha256"
-                echo "cat $dest.part.* > $dest"
-              else
-                mv "$dir/$name" "$UPLOAD_DIR/$dest"
-                (cd "$UPLOAD_DIR" && sha256sum -c "$dest.sha256" >&2)
-              fi
-              echo "sha256sum -c $dest.sha256"
-              echo '~~~'
-            } >> "$NOTES_FILE"
-            rm -f "$dir/$name"
-          done
-
-          # Hard gate: every release asset must be strictly smaller than 2 GiB
-          UPLOAD_FILES=()
-          for asset in "${UPLOAD_DIR}"/*; do
-            asset_bytes="$(stat -c%s "${asset}")"
-            if (( asset_bytes >= GITHUB_ASSET_LIMIT_BYTES )); then
-              echo "[ERROR] Asset '$(basename "${asset}")' is ${asset_bytes} bytes (>= 2 GiB GitHub Release limit)." >&2
-              exit 1
-            fi
-            UPLOAD_FILES+=("${asset}")
-          done
-
-          ls -lh "${UPLOAD_DIR}"
-
-          {
-            echo ""
-            echo "### Third-party software"
-            echo ""
-            echo "Proprietary third-party applications are excluded. Use these images only on systems you are authorized to administer."
-          } >> "$NOTES_FILE"
-
-          # 5. Create GitHub Release (DRAFT by default unless publish_public == true)
-          RELEASE_ARGS=(
-            --repo "${GITHUB_REPOSITORY}"
-            --target "${GITHUB_SHA}"
-            --title "${TITLE}"
-            --notes-file "${NOTES_FILE}"
-          )
-          if [[ "${INPUT_PUBLISH_PUBLIC}" != "true" ]]; then
-            RELEASE_ARGS+=(--draft)
-            echo "[Release] Creating DRAFT release '${INPUT_TAG}' (${TITLE})..."
-          else
-            echo "[Release] Creating PUBLISHED release '${INPUT_TAG}' (${TITLE})..."
-          fi
-
-          gh release create "${INPUT_TAG}" "${RELEASE_ARGS[@]}" "${UPLOAD_FILES[@]}"
-          echo "[Release] Done."
+  publish:
+    name: Create one release page per edition
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify uploads before making the two releases public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REQUEST: ${{ needs.verify.outputs.request }}
+          LIVE_SHA256: ${{ needs.verify.outputs.live }}
+          INSTALLER_SHA256: ${{ needs.verify.outputs.installer }}
+        run: /usr/bin/python3 scripts/release-desktop.py publish

@@ -237,7 +237,8 @@ verify_media() {
         test -s chroot/home/mahi/.config/autostart/mahi-installer.desktop
         grep -Fxq 'username: mahi' chroot/etc/calamares/modules/removeuser.conf
         grep -Eq '^[[:space:]]*-[[:space:]]+removeuser[[:space:]]*$' chroot/etc/calamares/settings.conf
-        test -s chroot/etc/calamares/modules/users.conf
+        grep -Fxq 'userShell: /usr/bin/zsh' chroot/etc/calamares/modules/users.conf
+        grep -Fxq 'plymouth_theme: mahi-boot' chroot/etc/calamares/modules/plymouthcfg.conf
         test -x chroot/usr/local/bin/mahi-trust-calamares-icon
         test -s chroot/etc/xdg/autostart/mahi-trust-calamares-icon.desktop
         test ! -e chroot/etc/skel/.config/autostart/mahi-installer.desktop

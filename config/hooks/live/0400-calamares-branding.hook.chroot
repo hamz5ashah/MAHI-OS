@@ -263,6 +263,16 @@ else
     echo "[Hook 0400] /etc/calamares/modules/users.conf not present; skipping defaultGroups patch."
 fi
 
+# Match the Live terminal and splash when Calamares creates the installed system.
+test -x /usr/bin/zsh
+test -f "$CALAMARES_USERS_CONF"
+if grep -q '^userShell:' "$CALAMARES_USERS_CONF"; then
+    sed -i 's|^userShell:.*|userShell: /usr/bin/zsh|' "$CALAMARES_USERS_CONF"
+else
+    printf '\nuserShell: /usr/bin/zsh\n' >> "$CALAMARES_USERS_CONF"
+fi
+echo 'plymouth_theme: mahi-boot' > /etc/calamares/modules/plymouthcfg.conf
+
 # Keep the graphical installer in the removable session only. Calamares
 # removes this home before creating the permanent account from /etc/skel.
 test -x /usr/bin/install-debian

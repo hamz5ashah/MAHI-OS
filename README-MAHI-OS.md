@@ -44,7 +44,7 @@ cp /path/to/your/mahi-wallpaper.png assets/mahi-wallpaper.png
 | `mahi-live.iso` | XFCE, headless CLI, persistent USB or read-only CLI. Calamares and its launchers are excluded. | `sudo bash ./build.sh live` |
 | `mahi-installer.iso` | One **Install MAHI** entry starts an XFCE session with the interactive Calamares wizard. Installation requires your confirmation. | `sudo bash ./build.sh installer` |
 
-Both images use the same desktop files. The installer starts only in the temporary session on the Installer media. Cancelling leaves the desktop available for retry. The installed user starts a normal XFCE session.
+Both images use the same desktop files. The installer starts only in the temporary session on the Installer media. Cancelling leaves the desktop available for retry. The installed user starts an XFCE session with the same QTerminal palette, Zsh prompt and MAHI boot theme.
 
 To build and verify both images, run the following commands.
 
@@ -129,11 +129,11 @@ sudo dd if=mahi-live.iso of=/dev/sdX bs=4M status=progress oflag=sync
 
 - **Mode Switcher:** `mahi-mode cli` | `mahi-mode gui` | `mahi-mode default [gui|cli]` | `startx`
 - **Virtual TTYs & Remote SSH:** `Ctrl+Alt+F1..F6` (CLI), `Ctrl+Alt+F7` (GUI), `mahi-ssh on|off|status` (opt-in, key-only by default; use `mahi-ssh on --allow-password` only after changing your password with `passwd`).
-- **Disk Installer:** Launch **Install ماہی** from the Desktop or Whisker Menu (`install-debian`, backed by Debian's `calamares-settings-debian` with dynamic build-time branding and `removeuser` hardening in Hook `0400`).
-- **Tri-Lingual System:** `mahi-lang --set [en|ur|roman-ur]` | `mahi-lang --gui` | `Alt+Shift` keyboard switch (`xkb:us::eng`, `xkb:pk:urd-phonetic:urd`, and bookworm `m17n:ur:phonetic`).
+- **Disk Installer** opens automatically on Installer media. Reopen **Install ماہی** from the Desktop or Whisker Menu (`install-debian`, backed by Debian's `calamares-settings-debian` with dynamic build-time branding and `removeuser` hardening in Hook `0400`).
+- Use `mahi-lang --set [en|ur|roman-ur]` or `mahi-lang --gui` to choose a language. **Alt+Shift** switches XKB between English (US) and Urdu Phonetic.
   - *Immediate scope:* Updates `~/.config/mahi/lang` & `lang.env`, active XKB keyboard layouts, XFCE panel language badge (`genmon-10`), and localized Mahi + Calamares (`install-debian.desktop`) launchers (with XFCE `gio` trust checksum refresh).
   - *New window / re-login scope:* `LANG`, `LC_MESSAGES`, and `GTK_TEXT_DIRECTION` apply to newly opened terminals and upstream GTK/XFCE applications (already-running windows do not hot-reload gettext locales).
-  - *Known Debian 12 bookworm limits:* Roman Urdu has no POSIX glibc locale (upstream Debian tools use `en_US.UTF-8` while Mahi launchers/menus switch to Roman Urdu). Debian 12's `m17n-db` (`1.8.0-5`) ships only `ur-phonetic.mim` (a 1-to-1 single-key phonetic Urdu layout), **not** multi-word Roman-Urdu-to-Urdu transliteration; Roman Urdu mode therefore keeps `xkb:us::eng` active for Latin typing, and `Alt+Shift` toggles Urdu script at any time.
+  - English and Roman Urdu use the US layout for Latin typing. Select Urdu Phonetic to enter Urdu script directly.
 - **Hardening Defaults:**
   - **Root account locked** (`passwd -l root`): prevents a hardcoded root password from leaking onto live sessions or Calamares-installed disks (`calamares-settings-debian` sets `setRootPassword: false`).
   - **Live-only passwordless sudo & live-user cleanup:** Hook `0010` does not write `/etc/sudoers.d/mahi`; Debian `live-config` (`0040-sudo`) provides live-session passwordless sudo in `/etc/sudoers.d/live` and is removed by Calamares on disk install, so installed systems require a password for `sudo`. Hook `0400` also enables Calamares's `removeuser` module (`username: mahi`) before `users` so the temporary live account `mahi` does not persist on installed disks.

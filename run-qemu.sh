@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ماہی (mahi.iso) — High-Performance QEMU/KVM Test Launcher (GUI & Pure CLI)
+# ماہی (mahi-live.iso) — High-Performance QEMU/KVM Test Launcher (GUI & Pure CLI)
 # Usage:
 #   bash ./run-qemu.sh                  # Boot GUI Desktop mode (8GB RAM, KVM, VirtIO)
 #   bash ./run-qemu.sh --cli            # Boot Pure CLI / Headless serial console
@@ -10,7 +10,7 @@
 set -Eeuo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ISO_PATH="${PROJECT_ROOT}/mahi.iso"
+ISO_PATH="${PROJECT_ROOT}/mahi-live.iso"
 RAM_MB="8192"
 CPUS="$(nproc 2>/dev/null || echo 4)"
 if [[ "${CPUS}" -gt 8 ]]; then
@@ -26,7 +26,7 @@ usage() {
 Usage: bash ./run-qemu.sh [OPTIONS]
 
 Options:
-  --iso <path>       Path to mahi.iso (default: ./mahi.iso)
+  --iso <path>       Path to mahi-live.iso (default: ./mahi-live.iso)
   --ram <MB>         Memory in MB (default: 8192)
   --cpus <N>         vCPU count (default: host cores, max 8)
   --cli              Pure headless serial console mode (-nographic) for CLI testing
@@ -113,7 +113,7 @@ fi
 if [[ "${CLI_MODE}" -eq 1 ]]; then
     echo "========================================================================"
     echo "  Booting ماہی in PURE CLI / HEADLESS mode (serial console)"
-    echo "  Select 'ماہی Live (Pure CLI / Headless)' in GRUB."
+    echo "  Select 'MAHI Live (Pure CLI / Headless)' in GRUB."
     echo "  To exit QEMU monitor: press Ctrl+A then X"
     echo "  SSH (once 'mahi-ssh on' is run): ssh -p ${SSH_FWD_PORT} mahi@127.0.0.1"
     echo "========================================================================"

@@ -64,7 +64,6 @@ chown -R mahi:mahi /home/mahi
 chmod 0755 /usr/local/bin/mahi-mode \
            /usr/local/bin/mahi-ssh \
            /usr/local/bin/mahi-lang \
-           /usr/local/bin/mahi-trust-calamares-icon \
            /usr/local/bin/perf-mode \
            /usr/local/bin/ws-cap \
            /usr/local/bin/burpsuite-pro \

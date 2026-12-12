@@ -22,7 +22,7 @@ jobs:
       - name: Install pytest
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-pytest
+          sudo apt-get install -y --no-install-recommends python3-pytest python3-pil grub-common fonts-dejavu-core ffmpeg
 
       - name: Run Mahi OS pytest suite
         run: python3 -m pytest tests -v -s

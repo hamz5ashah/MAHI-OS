@@ -1,0 +1,84 @@
+# Plymouth script plugin. Decode one video frame per refresh, then hold the logo.
+Window.SetBackgroundTopColor(0.012, 0.055, 0.078);
+Window.SetBackgroundBottomColor(0.012, 0.055, 0.078);
+Plymouth.SetRefreshRate(@FPS@);
+
+logo = Image("logo.png");
+art = Sprite();
+message = Sprite();
+prompt = Sprite();
+animation.frame = 0;
+animation.lead = Math.Int(@FPS@ / 2);
+animation.done = 0;
+
+fun center(sprite, image, y, z) {
+    sprite.SetImage(image);
+    sprite.SetPosition(Window.GetX() + (Window.GetWidth() - image.GetWidth()) / 2,
+                       Window.GetY() + y - image.GetHeight() / 2, z);
+    sprite.SetOpacity(1);
+}
+
+fun show_logo() {
+    local.size = Math.Int(Window.GetHeight() * 0.32);
+    if (size > 320) size = 320;
+    if (size > Window.GetWidth()) size = Window.GetWidth();
+    animation.width = Window.GetWidth();
+    animation.height = Window.GetHeight();
+    center(art, logo.Scale(size, size), Window.GetHeight() / 2, 1);
+}
+
+fun refresh() {
+    if (animation.done) {
+        if (animation.width != Window.GetWidth() || animation.height != Window.GetHeight())
+            show_logo();
+        return;
+    }
+    if (animation.lead > 0) {
+        animation.lead--;
+        return;
+    }
+    animation.frame++;
+    if (animation.frame > @COUNT@) {
+        animation.done = 1;
+        show_logo();
+        return;
+    }
+
+    local.n = animation.frame;
+    local.name = "" + n;
+    if (n < 10) name = "000" + n;
+    else if (n < 100) name = "00" + n;
+    else if (n < 1000) name = "0" + n;
+    local.img = Image("frames/frame_" + name + ".png");
+    if (!img) {
+        show_logo();
+        return;
+    }
+    local.scale = Window.GetWidth() / img.GetWidth();
+    if (img.GetHeight() * scale > Window.GetHeight())
+        scale = Window.GetHeight() / img.GetHeight();
+    local.scaled = img.Scale(Math.Int(img.GetWidth() * scale), Math.Int(img.GetHeight() * scale));
+    center(art, scaled, Window.GetHeight() / 2, 1);
+}
+
+fun display_message(text) {
+    center(message, Image.Text(text, 0.75, 0.93, 1), Window.GetHeight() - 30, 2);
+}
+fun hide_message(text) { message.SetOpacity(0); }
+fun question(text, answer) {
+    center(prompt, Image.Text(text + "  " + answer, 0.55, 0.9, 1), Window.GetHeight() - 70, 3);
+}
+fun password(text, count) {
+    local.mask = "";
+    for (local.i = 0; i < count; i++) mask += "*";
+    question(text, mask);
+}
+fun normal() { prompt.SetOpacity(0); }
+
+show_logo();
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetDisplayMessageFunction(display_message);
+Plymouth.SetHideMessageFunction(hide_message);
+Plymouth.SetDisplayPasswordFunction(password);
+Plymouth.SetDisplayQuestionFunction(question);
+Plymouth.SetDisplayNormalFunction(normal);

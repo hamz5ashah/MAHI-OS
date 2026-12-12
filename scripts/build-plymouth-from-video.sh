@@ -10,7 +10,7 @@ set -Eeuo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSET_VIDEO="${PROJECT_ROOT}/assets/boot-animation.mp4"
 THEME_NAME="mahi-boot"
-THEME_DIR="${PROJECT_ROOT}/config/includes.chroot/usr/share/plymouth/themes/${THEME_NAME}"
+THEME_DIR="${MAHI_CONFIG_DIR:-${PROJECT_ROOT}/config}/includes.chroot/usr/share/plymouth/themes/${THEME_NAME}"
 FRAMES_DIR="${THEME_DIR}/frames"
 FPS="${PLYMOUTH_FPS:-12}"
 DURATION="${PLYMOUTH_DURATION:-8}"
@@ -78,9 +78,6 @@ if [[ "${TOTAL_MIB}" -gt "${SIZE_BUDGET_MIB}" ]]; then
     echo "[Plymouth]          Consider lowering PLYMOUTH_WIDTH/PLYMOUTH_HEIGHT/PLYMOUTH_FPS or PLYMOUTH_COLORS."
 fi
 
-# Determine ambient loop window (final ~1 second of frames)
-LOOP_START=$(( FRAME_COUNT > FPS ? FRAME_COUNT - FPS : 1 ))
-
 # Write mahi-boot.plymouth descriptor
 cat > "${THEME_DIR}/${THEME_NAME}.plymouth" <<EOF
 [Plymouth Theme]
@@ -93,129 +90,7 @@ ImageDir=/usr/share/plymouth/themes/${THEME_NAME}
 ScriptFile=/usr/share/plymouth/themes/${THEME_NAME}/${THEME_NAME}.script
 EOF
 
-# Write mahi-boot.script Plymouth animation engine
-cat > "${THEME_DIR}/${THEME_NAME}.script" <<EOF
-// ============================================================================
-// ماہی — Native Plymouth Video-Frame Boot Animation Script
-// Plays ${FRAME_COUNT} frames at ${FPS} FPS (~${DURATION}s), loops final ambient frames
-// while systemd completes initialization, and fades smoothly into LightDM.
-// ============================================================================
-
-Window.SetBackgroundTopColor(0.0117, 0.0549, 0.0784);    // #030e14
-Window.SetBackgroundBottomColor(0.0117, 0.0549, 0.0784); // #030e14
-
-TOTAL_FRAMES = ${FRAME_COUNT};
-LOOP_START = ${LOOP_START};
-TARGET_FPS = ${FPS};
-// Plymouth refresh_callback runs at ~50Hz; advance animation smoothly at ${FPS}fps
-TICKS_PER_FRAME = 50.0 / TARGET_FPS;
-
-screen_w = Window.GetWidth();
-screen_h = Window.GetHeight();
-
-// Preload and scale all frames cleanly to viewport
-frames = [];
-for (i = 1; i <= TOTAL_FRAMES; i++) {
-    padded = "";
-    if (i < 10) padded = "000" + i;
-    else if (i < 100) padded = "00" + i;
-    else if (i < 1000) padded = "0" + i;
-    else padded = "" + i;
-
-    img = Image("frames/frame_" + padded + ".png");
-    if (img) {
-        scale_x = screen_w / img.GetWidth();
-        scale_y = screen_h / img.GetHeight();
-        scale = scale_x < scale_y ? scale_x : scale_y;
-        new_w = Math.Int(img.GetWidth() * scale);
-        new_h = Math.Int(img.GetHeight() * scale);
-        frames[i] = img.Scale(new_w, new_h);
-    }
-}
-
-video_sprite = Sprite();
-if (frames[1]) {
-    video_sprite.SetImage(frames[1]);
-    video_sprite.SetX(Math.Int((screen_w - frames[1].GetWidth()) / 2));
-    video_sprite.SetY(Math.Int((screen_h - frames[1].GetHeight()) / 2));
-    video_sprite.SetZ(10);
-    video_sprite.SetOpacity(1.0);
-}
-
-// Subtle ice-cyan status bar at bottom edge for boot messages / LUKS prompts
-status_sprite = Sprite();
-status_sprite.SetZ(25);
-message_sprite = Sprite();
-message_sprite.SetZ(30);
-
-tick_accum = 0.0;
-current_frame = 1;
-quitting = 0;
-fade_opacity = 1.0;
-
-fun refresh_callback() {
-    if (quitting == 1) {
-        fade_opacity -= 0.06;
-        if (fade_opacity < 0.0) fade_opacity = 0.0;
-        video_sprite.SetOpacity(fade_opacity);
-        return;
-    }
-
-    tick_accum += 1.0;
-    if (tick_accum >= TICKS_PER_FRAME) {
-        tick_accum -= TICKS_PER_FRAME;
-        current_frame += 1;
-        if (current_frame > TOTAL_FRAMES) {
-            current_frame = LOOP_START;
-        }
-        if (frames[current_frame]) {
-            video_sprite.SetImage(frames[current_frame]);
-            video_sprite.SetX(Math.Int((screen_w - frames[current_frame].GetWidth()) / 2));
-            video_sprite.SetY(Math.Int((screen_h - frames[current_frame].GetHeight()) / 2));
-        }
-    }
-}
-
-Plymouth.SetRefreshFunction(refresh_callback);
-
-// Clean fade out into LightDM display manager
-fun quit_callback() {
-    quitting = 1;
-}
-Plymouth.SetQuitFunction(quit_callback);
-
-// Display subtle cyan message if systemd emits an interactive prompt
-fun message_callback(text) {
-    if (text && text != "") {
-        msg_img = Image.Text(text, 0.357, 0.886, 1.0, 1.0, "Noto Sans 12");
-        message_sprite.SetImage(msg_img);
-        message_sprite.SetX(Math.Int((screen_w - msg_img.GetWidth()) / 2));
-        message_sprite.SetY(screen_h - 48);
-    } else {
-        message_sprite.SetOpacity(0);
-    }
-}
-Plymouth.SetMessageFunction(message_callback);
-
-// Password prompt handler (e.g. encrypted persistence partition)
-fun display_password_callback(prompt, bullets) {
-    bullet_str = "";
-    for (i = 0; i < bullets; i++) {
-        bullet_str += "•";
-    }
-    full_text = prompt + "  " + bullet_str;
-    pwd_img = Image.Text(full_text, 0.357, 0.886, 1.0, 1.0, "Noto Sans 13");
-    status_sprite.SetImage(pwd_img);
-    status_sprite.SetX(Math.Int((screen_w - pwd_img.GetWidth()) / 2));
-    status_sprite.SetY(screen_h - 86);
-    status_sprite.SetOpacity(1.0);
-}
-Plymouth.SetDisplayPasswordFunction(display_password_callback);
-
-fun display_normal_callback() {
-    status_sprite.SetOpacity(0.0);
-}
-Plymouth.SetDisplayNormalFunction(display_normal_callback);
-EOF
-
-echo "[Plymouth] Generated ${THEME_NAME}.plymouth and ${THEME_NAME}.script (${FRAME_COUNT} frames, ambient loop from frame ${LOOP_START})."
+cp "${PROJECT_ROOT}/assets/mahi-logo.png" "${THEME_DIR}/logo.png"
+sed -e "s/@COUNT@/${FRAME_COUNT}/g" -e "s/@FPS@/${FPS}/g" \
+    "${PROJECT_ROOT}/scripts/mahi-boot.script.in" > "${THEME_DIR}/${THEME_NAME}.script"
+echo "[Plymouth] Compiled ${FRAME_COUNT} frames and static logo."

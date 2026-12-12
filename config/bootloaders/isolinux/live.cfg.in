@@ -1,29 +1,29 @@
 # ==============================================================================
-# ماہی — Dual-Mode ISOLINUX / SYSLINUX Boot Entries (Legacy BIOS)
+# MAHI - Dual-Mode ISOLINUX / SYSLINUX Boot Entries (Legacy BIOS)
 # Uses @LINUX@ and @INITRD@ placeholders substituted by live-build binary_syslinux.
 # ==============================================================================
 
 label mahi-gui
-    menu label ^1. ماہی Live (GUI Desktop)
+    menu label ^1. MAHI Live (GUI Desktop)
     menu default
     linux @LINUX@
     initrd @INITRD@
     append boot=live components hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us quiet splash loglevel=3 systemd.unit=graphical.target
 
 label mahi-cli
-    menu label ^2. ماہی Live (Pure CLI / Headless)
+    menu label ^2. MAHI Live (Pure CLI / Headless)
     linux @LINUX@
     initrd @INITRD@
     append boot=live components hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us nosplash systemd.unit=multi-user.target console=tty1 console=ttyS0,115200n8
 
 label mahi-persistent
-    menu label ^3. ماہی Persistent (GUI)
+    menu label ^3. MAHI Persistent (GUI)
     linux @LINUX@
     initrd @INITRD@
     append boot=live components persistence hostname=mahi username=mahi locales=en_US.UTF-8 keyboard-layouts=us quiet splash loglevel=3 systemd.unit=graphical.target
 
 label mahi-forensic
-    menu label ^4. ماہی Forensic (CLI / Read-Only)
+    menu label ^4. MAHI Forensic (CLI / Read-Only)
     linux @LINUX@
     initrd @INITRD@
     append boot=live components hostname=mahi username=mahi noswap noautomount nopersistence nosplash systemd.unit=multi-user.target console=tty1 console=ttyS0,115200n8

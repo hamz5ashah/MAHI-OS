@@ -1,6 +1,13 @@
 # ماہی (Mahi OS)
 
-Debian 12 (`bookworm`) `live-build` x86_64 security Linux OS project (`mahi.iso`) with dual GUI (XFCE4) + Pure CLI modes, tri-lingual English / اردو / Roman Urdu UI, Calamares installer, hardened host defaults, and a separate experimental from-scratch Rust `no_std` kernel track under `kernel/`.
+MAHI is a Debian 12 (Bookworm) desktop for x86_64 with English, اردو and Roman Urdu support.
+
+| Image | Boot experience | Build command |
+|---|---|---|
+| `mahi-live.iso` | Try XFCE or the CLI, with optional USB persistence. No disk installer. | `sudo bash ./build.sh live` |
+| `mahi-installer.iso` | Start the graphical Calamares installer. Review and confirm your disk choices before installation. | `sudo bash ./build.sh installer` |
+
+Run `sudo bash ./build.sh` to build both images and their separate SHA256 files. The ISO workflow creates two downloadable artifacts.
 
 - **OS Build, Testing & Usage Guide:** See [README-MAHI-OS.md](README-MAHI-OS.md)
 - **Experimental Kernel Track:** `make -C kernel check` (see `kernel/docs/`)

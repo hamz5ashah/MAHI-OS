@@ -259,20 +259,18 @@ POST_LOGIN_TOKEN_CHECKS: tuple[TokenCheckSpec, ...] = (
         pass_detail="50-mahi-hardening.conf enforces root/password/kbd-interactive off (MAHI_SSHD_CFG_OK_39)",
     ),
     TokenCheckSpec(
-        name="calamares_removeuser_cfg",
-        tag="CALAMARES",
+        name="live_without_installer",
+        tag="LIVE_ONLY",
         cmd=(
-            'for m_p in /usr/share/applications/install-debian.desktop '
-            '/etc/calamares/modules/removeuser.conf /etc/calamares/settings.conf; do '
-            'test -f "$m_p" && printf \'FOUND=%s\\n\' "$m_p" || printf \'MISSING=%s\\n\' "$m_p"; done; '
-            'grep -qx \'Exec=install-debian\' /usr/share/applications/install-debian.desktop '
-            '&& grep -qx \'username: mahi\' /etc/calamares/modules/removeuser.conf '
-            '&& grep -qE \'^[[:space:]]*-[[:space:]]+removeuser[[:space:]]*$\' /etc/calamares/settings.conf '
-            '&& printf \'MAHI_CALAMARES_OK_%d\\n\' "$((8*8))"'
+            'test ! -e /usr/bin/calamares && test ! -e /usr/bin/install-debian '
+            '&& test ! -e /usr/share/applications/install-debian.desktop '
+            '&& test ! -e /etc/xdg/autostart/mahi-trust-calamares-icon.desktop '
+            '&& test ! -e "$HOME/.config/autostart/mahi-installer.desktop" '
+            '&& printf \'MAHI_LIVE_ONLY_OK_%d\\n\' "$((8*8))"'
         ),
-        expected_token="MAHI_CALAMARES_OK_64",
+        expected_token="MAHI_LIVE_ONLY_OK_64",
         step_timeout=20.0,
-        pass_detail="Calamares launcher + removeuser.conf (username: mahi) + settings.conf verified (MAHI_CALAMARES_OK_64)",
+        pass_detail="Live image excludes the installer and its launchers",
     ),
     TokenCheckSpec(
         name="plymouth_mahi_theme",
@@ -304,22 +302,18 @@ POST_LOGIN_TOKEN_CHECKS: tuple[TokenCheckSpec, ...] = (
         pass_detail="LightDM user-session=xfce and live autologin-user=mahi active (MAHI_LIGHTDM_OK_63)",
     ),
     TokenCheckSpec(
-        name="calamares_groups_and_trust",
-        tag="CAL_POST",
+        name="desktop_assets",
+        tag="DESKTOP",
         cmd=(
-            'grep -nE \'wireshark|docker\' /etc/calamares/modules/users.conf 2>&1 || true; '
-            'ls -la /etc/xdg/autostart/mahi-trust-calamares-icon.desktop '
-            '/usr/local/bin/mahi-trust-calamares-icon 2>&1 || true; '
-            'test -f /etc/calamares/modules/users.conf '
-            '&& grep -qE \'^[[:space:]]*-[[:space:]]+wireshark[[:space:]]*$\' /etc/calamares/modules/users.conf '
-            '&& grep -qE \'^[[:space:]]*-[[:space:]]+docker[[:space:]]*$\' /etc/calamares/modules/users.conf '
-            '&& test -f /etc/xdg/autostart/mahi-trust-calamares-icon.desktop '
-            '&& test -x /usr/local/bin/mahi-trust-calamares-icon '
-            '&& printf \'MAHI_CALAMARES_POST_OK_%d\\n\' "$((14*3))"'
+            'test -s /usr/share/backgrounds/mahi/mahi-wallpaper.png '
+            '&& test -s /usr/share/plymouth/themes/mahi-boot/logo.png '
+            '&& test -s /usr/share/qtermwidget5/color-schemes/MahiAbyssal.colorscheme '
+            '&& test -s "$HOME/.config/autostart/mahi-keyboard.desktop" '
+            '&& printf \'MAHI_DESKTOP_OK_%d\\n\' "$((14*3))"'
         ),
-        expected_token="MAHI_CALAMARES_POST_OK_42",
+        expected_token="MAHI_DESKTOP_OK_42",
         step_timeout=20.0,
-        pass_detail="Calamares users.conf includes wireshark+docker and XFCE desktop-icon trust autostart is installed (MAHI_CALAMARES_POST_OK_42)",
+        pass_detail="Wallpaper, logo, keyboard and QTerminal palette installed",
     ),
 )
 

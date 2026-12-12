@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# ماہی Chroot Hook 0050 — Register Plymouth 8-Second Video Theme in Initramfs
-# ==============================================================================
 set -Eeuo pipefail
 
-echo "[Hook 0050] Activating Plymouth theme 'mahi-boot'..."
+theme=/usr/share/plymouth/themes/mahi-boot
+test -s "$theme/mahi-boot.plymouth"
+test -s "$theme/frames/frame_0001.png"
+test -s "$theme/logo.png"
 
-THEME_DIR="/usr/share/plymouth/themes/mahi-boot"
-if [[ ! -f "${THEME_DIR}/mahi-boot.plymouth" ]]; then
-    echo "[Hook 0050] ERROR: ${THEME_DIR}/mahi-boot.plymouth not found!"
-    exit 1
-fi
+# Parse with the same script plugin that will run in the initramfs. A syntactically
+# invalid theme otherwise silently drops the user into a blank boot screen.
+python3 - "$(plymouth --get-splash-plugin-path)/script.so" "$theme/mahi-boot.script" <<'PY'
+import ctypes
+import os
+import sys
 
-FRAME_COUNT="$(find "${THEME_DIR}/frames" -maxdepth 1 -name 'frame_*.png' 2>/dev/null | wc -l | tr -d ' ')"
-echo "[Hook 0050] Verified ${FRAME_COUNT} compiled animation frames in ${THEME_DIR}/frames."
+parse = ctypes.CDLL(sys.argv[1]).script_parse_file
+parse.argtypes = [ctypes.c_char_p]
+parse.restype = ctypes.c_void_p
+if not parse(os.fsencode(sys.argv[2])):
+    sys.exit("Plymouth rejected the MAHI animation script")
+PY
 
-# Ensure framebuffer KMS modules are present in initramfs for crisp early boot animation
+# VMware needs vmwgfx at the initramfs stage, before the desktop starts.
 mkdir -p /etc/initramfs-tools
-for mod in drm drm_kms_helper virtio_gpu i915 amdgpu nouveau; do
-    grep -qxF "${mod}" /etc/initramfs-tools/modules 2>/dev/null || echo "${mod}" >> /etc/initramfs-tools/modules
+for mod in drm drm_kms_helper vmwgfx virtio_gpu bochs i915 amdgpu nouveau; do
+    grep -qxF "$mod" /etc/initramfs-tools/modules 2>/dev/null || echo "$mod" >> /etc/initramfs-tools/modules
 done
 
-# Set default Plymouth theme and rebuild initramfs
-plymouth-set-default-theme -R mahi-boot
-
-echo "[Hook 0050] Plymouth theme 'mahi-boot' active and embedded in initramfs."
+plymouth-set-default-theme mahi-boot
+update-initramfs -u -k all
+echo "[Hook 0050] Configured MAHI boot animation and early graphics."

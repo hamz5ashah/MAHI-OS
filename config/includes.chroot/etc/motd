@@ -1,9 +1,8 @@
 [1;36m───────────────────────────────────────────────────────────────────────────────[0m
-[1;36m  ماہی  |  High-Performance Dual GUI + Pure CLI Security Workstation[0m
+[1;36m  ماہی  |  MAHI Desktop  |  XFCE + CLI[0m
 [1;36m───────────────────────────────────────────────────────────────────────────────[0m
   Mode Switch : mahi-mode [cli|gui|default|status]  |  startx (from CLI)
   Language    : mahi-lang --set [en|ur|roman-ur]    |  Alt+Shift (Keyboard)
   Performance : perf-mode [performance|balanced|powersave|status]
   Remote CLI  : mahi-ssh [on|off|status]            |  Ctrl+Alt+F1..F7 (TTYs)
-  Security    : ws-cap (Wireshark/tshark)           |  burp-cli / burpsuite-pro
 [1;36m───────────────────────────────────────────────────────────────────────────────[0m

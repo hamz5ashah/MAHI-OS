@@ -4,12 +4,12 @@ Automated Verification & Unit Test Suite for the ماہی Debian 12 live-build O
 Validates:
   1. Bash syntax (bash -n) on all scripts, hooks, and /usr/local/bin shell tools
   2. Python compilation (py_compile) on all Python tools
-  3. JSON & XML schema validity across i18n catalogs, Firefox/Burp configs, and XFCE channels
+  3. JSON & XML schema validity across i18n catalogs, Firefox preferences, and XFCE channels
   4. Strict No-AI regression gate (zero assistant/agent/LLM/OCR/automation artifacts)
   5. Live-build 1:20230502 bootloader placeholders, build.sh usage flag, and Calamares branding
   6. Bookworm package manifest & tri-lingual i18n / m17n-db consistency
   7. Hardening defaults (locked root, live-only sudo, key-only SSH, default-deny UFW)
-  8. Pure logic unit tests for burp-cli and mahi-lang
+  8. Pure logic unit tests for mahi-lang
 """
 from __future__ import annotations
 
@@ -136,8 +136,6 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             BIN_DIR / "mahi-ssh",
             BIN_DIR / "mahi-trust-calamares-icon",
             BIN_DIR / "perf-mode",
-            BIN_DIR / "ws-cap",
-            BIN_DIR / "burpsuite-pro",
         ] + sorted(HOOKS_DIR.glob("*.hook.chroot"))
 
         for path in bash_files:
@@ -153,7 +151,6 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             ROOT / "scripts" / "smoke_harness.py",
             ROOT / "scripts" / "verify-bookworm-packages.py",
             BIN_DIR / "mahi-lang",
-            BIN_DIR / "burp-cli",
         ]
         for path in py_files:
             with self.subTest(py=str(path.relative_to(ROOT))):
@@ -166,7 +163,6 @@ class TestSyntaxAndSchemas(unittest.TestCase):
             I18N_DIR / "ur.json",
             I18N_DIR / "roman-ur.json",
             ROOT / "config" / "includes.chroot" / "etc" / "firefox-esr" / "policies" / "policies.json",
-            ROOT / "config" / "includes.chroot" / "etc" / "skel" / ".BurpSuite" / "UserConfigPro.json",
             ROOT / "config" / "includes.chroot" / "etc" / "skel" / ".config" / "fastfetch" / "config.jsonc",
         ]
         for path in json_files:
@@ -552,111 +548,6 @@ class TestHardeningDefaults(unittest.TestCase):
         self.assertIn("systemctl enable ufw.service", hook)
 
 
-class TestBurpCliHelpers(unittest.TestCase):
-    def test_burp_cli_helpers(self) -> None:
-        burp_mod = load_script_as_module(BIN_DIR / "burp-cli", "burp_cli_mod")
-        self.assertEqual(
-            burp_mod.api_endpoint("http://127.0.0.1:1337/", "v0.1/scan", "secret"),
-            "http://127.0.0.1:1337/secret/v0.1/scan",
-        )
-        payload = burp_mod.build_scan_payload("https://example.local", "Audit checks - all")
-        self.assertEqual(payload["urls"], ["https://example.local"])
-        self.assertEqual(payload["scan_configurations"][0]["name"], "Audit checks - all")
-
-        parser = burp_mod.build_parser()
-        ns = parser.parse_args(["proxy", "--port", "8080", "--upstream", "127.0.0.1:8081"])
-        self.assertEqual(ns.command, "proxy")
-        self.assertEqual(ns.port, 8080)
-        self.assertEqual(ns.upstream, "127.0.0.1:8081")
-
-        ns_inst = parser.parse_args(["install-jar", "/tmp/burpsuite_pro.jar"])
-        self.assertEqual(ns_inst.command, "install-jar")
-        self.assertEqual(ns_inst.jar_path, "/tmp/burpsuite_pro.jar")
-
-    def test_burp_install_jar_validation_and_permissions(self) -> None:
-        burp_mod = load_script_as_module(BIN_DIR / "burp-cli", "burp_cli_install_mod")
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            dest = tmp / "opt" / "burpsuite-pro" / "burpsuite_pro.jar"
-
-            # 1. Missing source file -> FileNotFoundError
-            with self.assertRaises(FileNotFoundError):
-                burp_mod.install_jar_file(tmp / "does-not-exist.jar", dest=dest)
-
-            # 2. Non-ZIP file -> ValueError
-            bad_txt = tmp / "fake.jar"
-            bad_txt.write_text("not a zip archive", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                burp_mod.install_jar_file(bad_txt, dest=dest)
-
-            # 3. Empty ZIP archive -> ValueError
-            empty_zip = tmp / "empty.jar"
-            with zipfile.ZipFile(empty_zip, "w"):
-                pass
-            with self.assertRaises(ValueError):
-                burp_mod.install_jar_file(empty_zip, dest=dest)
-
-            # 4. Valid ZIP/JAR archive -> installed atomically with mode 0644
-            valid_jar = tmp / "valid_burp.jar"
-            with zipfile.ZipFile(valid_jar, "w") as zf:
-                zf.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
-            installed = burp_mod.install_jar_file(valid_jar, dest=dest)
-            self.assertEqual(installed, dest)
-            self.assertTrue(dest.is_file())
-            self.assertEqual(dest.read_bytes(), valid_jar.read_bytes())
-            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o644)
-
-    def test_burp_missing_jar_trilingual_messages_and_launchers(self) -> None:
-        burp_mod = load_script_as_module(BIN_DIR / "burp-cli", "burp_cli_i18n_mod")
-        expected_titles = {
-            "en": "Burp Suite Professional JAR Not Installed",
-            "ur": "برپ سوٹ پروفیشنل JAR انسٹال نہیں ہے",
-            "roman-ur": "Burp Suite Professional JAR Install Nahi Hai",
-        }
-        for code, title in expected_titles.items():
-            with self.subTest(lang=code):
-                msg = burp_mod.format_missing_jar_message(
-                    jar_path=Path("/opt/burpsuite-pro/burpsuite_pro.jar"),
-                    lang_code=code,
-                    i18n_dir=I18N_DIR,
-                )
-                self.assertIn(title, msg)
-                self.assertIn("sudo burp-cli install-jar", msg)
-
-        with tempfile.TemporaryDirectory() as td:
-            missing_jar = Path(td) / "missing-burpsuite_pro.jar"
-            env_ur = dict(os.environ)
-            env_ur.update(
-                {
-                    "BURP_PRO_JAR": str(missing_jar),
-                    "MAHI_I18N_DIR": str(I18N_DIR),
-                    "MAHI_LANG": "ur",
-                    "DISPLAY": "",
-                }
-            )
-            res_sh = subprocess.run(
-                ["bash", str(BIN_DIR / "burpsuite-pro")],
-                capture_output=True,
-                text=True,
-                env=env_ur,
-            )
-            self.assertEqual(res_sh.returncode, 1)
-            self.assertIn(expected_titles["ur"], res_sh.stderr)
-            self.assertIn("sudo burp-cli install-jar", res_sh.stderr)
-
-            env_rom = dict(env_ur)
-            env_rom["MAHI_LANG"] = "roman-ur"
-            res_cli = subprocess.run(
-                ["python3", str(BIN_DIR / "burp-cli"), "gui"],
-                capture_output=True,
-                text=True,
-                env=env_rom,
-            )
-            self.assertEqual(res_cli.returncode, 1)
-            self.assertIn(expected_titles["roman-ur"], res_cli.stderr)
-            self.assertIn("sudo burp-cli install-jar", res_cli.stderr)
-
-
 class TestRepoHygiene(unittest.TestCase):
     """Guard against BOM corruption in git metadata and accidental build-artifact commits."""
 
@@ -721,19 +612,13 @@ class TestRepoHygiene(unittest.TestCase):
                         f"Shipped asset collides with .gitignore rule: {asset.relative_to(ROOT)}",
                     )
 
-    def test_no_proprietary_burp_download_or_bundled_jars(self) -> None:
-        hook_0200 = (HOOKS_DIR / "0200-install-burp-pro.hook.chroot").read_text(encoding="utf-8")
-        self.assertIsNone(
-            re.search(r"https?://", hook_0200, re.IGNORECASE),
-            "Hook 0200 must never contain any download URL",
-        )
-        for forbidden in ("curl ", "wget ", "portswigger-cdn", "download?product=pro"):
-            self.assertNotIn(
-                forbidden,
-                hook_0200.lower(),
-                f"Hook 0200 must not download proprietary software (found {forbidden!r})",
-            )
-        self.assertIn('rm -f "${BURP_DIR}"/*.jar', hook_0200)
+    def test_desktop_image_excludes_security_suite(self) -> None:
+        manifest = (ROOT / "config/package-lists/mahi.list.chroot").read_text().splitlines()
+        self.assertFalse(set(manifest) & {"hashcat", "hydra", "john", "nmap", "sqlmap", "masscan"})
+        for name in ("burp-cli", "burpsuite-pro", "ws-cap"):
+            self.assertFalse((BIN_DIR / name).exists())
+        for pattern in ("0100-*", "0200-*"):
+            self.assertFalse(list(HOOKS_DIR.glob(pattern)))
 
         build_sh = (ROOT / "build.sh").read_text(encoding="utf-8")
         self.assertNotIn("cp -f assets/burpsuite_pro.jar", build_sh)

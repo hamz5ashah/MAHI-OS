@@ -39,7 +39,7 @@ echo "mahi:mahi" | chpasswd
 passwd -l root
 
 # Ensure supplementary groups exist and assign user 'mahi'
-for grp in sudo adm dialout cdrom floppy audio dip video plugdev users netdev docker wireshark; do
+for grp in sudo adm dialout cdrom floppy audio dip video plugdev users netdev docker; do
     if getent group "${grp}" >/dev/null 2>&1; then
         usermod -aG "${grp}" mahi || true
     fi
@@ -54,8 +54,7 @@ rm -f /etc/sudoers.d/mahi
 
 # 4. Sync /etc/skel into /home/mahi and prepare workspace directories
 cp -a /etc/skel/. /home/mahi/
-mkdir -p /home/mahi/captures \
-         /home/mahi/projects \
+mkdir -p /home/mahi/projects \
          /home/mahi/.config/mahi
 echo "en" > /home/mahi/.config/mahi/lang
 chown -R mahi:mahi /home/mahi
@@ -64,10 +63,7 @@ chown -R mahi:mahi /home/mahi
 chmod 0755 /usr/local/bin/mahi-mode \
            /usr/local/bin/mahi-ssh \
            /usr/local/bin/mahi-lang \
-           /usr/local/bin/perf-mode \
-           /usr/local/bin/ws-cap \
-           /usr/local/bin/burpsuite-pro \
-           /usr/local/bin/burp-cli 2>/dev/null || true
+           /usr/local/bin/perf-mode
 chmod -R a+rX /opt/mahi-i18n 2>/dev/null || true
 
 # 6. Configure systemd services (NetworkManager, zram, earlyoom; SSH opt-in disabled by default)

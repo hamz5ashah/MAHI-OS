@@ -116,14 +116,14 @@ interactive_menu() {
             --text="Select CPU and memory tuning profile:" \
             --radiolist \
             --column="Pick" --column="Profile" --column="Description" \
-            TRUE "performance" "Maximum speed for pentesting & hashcat workloads" \
+            TRUE "performance" "Maximum speed for compute workloads" \
             FALSE "balanced" "Dynamic scaling (schedutil/ondemand) + low swappiness" \
             FALSE "powersave" "Battery-saving frequency ceiling" \
             --width=520 --height=260 2>/dev/null || true)"
     elif command -v whiptail >/dev/null 2>&1; then
         choice="$(whiptail --title "ماہی Performance Governor" \
             --menu "Select CPU and memory tuning profile:" 15 62 3 \
-            "performance" "Max clock speed (pentesting & hashcat)" \
+            "performance" "Max clock speed (compute)" \
             "balanced"    "Dynamic scaling (everyday dual mode)" \
             "powersave"   "Battery & low-heat profile" \
             3>&1 1>&2 2>&3 || true)"

@@ -114,7 +114,7 @@ fi
 #    - calamares 3.2.61-1 ships /usr/lib/x86_64-linux-gnu/calamares/modules/removeuser/
 #    - calamares-settings-debian's settings.conf runs `unpackfs` -> ... -> `users`
 #      without `removeuser`, so without this step the chroot-created `mahi:mahi`
-#      account (in sudo/docker/wireshark) would persist on installed disks.
+#      account (in sudo/docker) would persist on installed disks.
 #    - Running `removeuser` immediately BEFORE `users` removes the live account while
 #      still allowing the installing user to choose `mahi` with their own password.
 CALAMARES_SETTINGS="/etc/calamares/settings.conf"
@@ -169,16 +169,11 @@ PYEOF
     fi
 fi
 
-# 4. Ensure Calamares-created users on installed disks inherit `wireshark` and `docker`
-#    group membership (Debian 12 calamares-settings-debian 12.0.9 users.conf omits both,
-#    so after `removeuser` removes live `mahi`, newly installed users would otherwise
-#    lack non-root `ws-cap`/dumpcap and `docker` permissions).
-#    Only add groups that actually exist in /etc/group (so Calamares's `usermod -aG`
-#    never fails on custom builds), preserving existing entries and YAML indentation.
+# Match the desktop group membership on installed systems.
 CALAMARES_USERS_CONF="/etc/calamares/modules/users.conf"
 if [[ -f "${CALAMARES_USERS_CONF}" ]]; then
     EXTRA_GROUPS=()
-    for grp in wireshark docker; do
+    for grp in docker; do
         if getent group "${grp}" >/dev/null 2>&1; then
             EXTRA_GROUPS+=("${grp}")
         else

@@ -48,7 +48,7 @@ ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=244'
 [ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ] && \
     source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 
-# Core Dual GUI/CLI & Security Aliases
+# Core Dual GUI/CLI Aliases
 alias ll='ls -lah --color=auto'
 alias la='ls -A --color=auto'
 alias grep='grep --color=auto'
@@ -59,9 +59,6 @@ alias v='nvim'
 alias mode='mahi-mode'
 alias lang='mahi-lang'
 alias perf='perf-mode'
-alias burp='burpsuite-pro'
-alias bcli='burp-cli'
-alias cap='ws-cap'
 alias sysinfo='command -v fastfetch >/dev/null 2>&1 && fastfetch || neofetch'
 alias ports='ss -tulnp'
 alias myip='ip -brief -color addr'

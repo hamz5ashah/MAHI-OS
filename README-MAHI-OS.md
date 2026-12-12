@@ -1,6 +1,6 @@
 # ماہی Live and Installer — Debian `live-build` Linux OS Build Guide
 
-A Debian 12 (`bookworm`) x86_64 live-build security Linux OS with **dual GUI (XFCE4) + Pure CLI (Headless)** modes, abyssal teal (`#030e14`) & luminous ice-cyan (`#5be2ff`) aesthetics, native **English, اردو (Urdu), and Roman Urdu** UI support, an 8-second Video-to-Plymouth boot animation, Wireshark/Burp Suite Pro workflows, a Calamares disk installer, and hardened host defaults.
+A Debian 12 (`bookworm`) x86_64 live-build desktop with **dual GUI (XFCE4) + Pure CLI (Headless)** modes, abyssal teal (`#030e14`) & luminous ice-cyan (`#5be2ff`) aesthetics, native **English, اردو (Urdu), and Roman Urdu** UI support, an 8-second Video-to-Plymouth boot animation, a Calamares disk installer, and hardened host defaults.
 
 > **Experimental kernel track:** `kernel/` contains a separate from-scratch Rust `no_std` x86_64 UEFI kernel track (`make -C kernel check`). It does **not** modify or replace the Debian/Linux ISO until it passes its staged acceptance gates.
 
@@ -32,10 +32,6 @@ cp /path/to/your/boot-animation.mp4 assets/boot-animation.mp4
 cp /path/to/your/mahi-logo.png      assets/mahi-logo.png
 cp /path/to/your/mahi-wallpaper.png assets/mahi-wallpaper.png
 ```
-
-> **No proprietary JARs in `assets/` or either ISO:** `build.sh` and Hook `0200` never download, copy, or embed `burpsuite_pro.jar` into the ISO (`.gitignore` ignores `burpsuite_pro.jar` and `assets/*.jar`). Install your own licensed JAR at runtime inside Mahi OS via `sudo burp-cli install-jar /path/to/burpsuite_pro.jar`.
-
----
 
 ## 3. Build Live and Installer images
 
@@ -140,19 +136,9 @@ sudo dd if=mahi-live.iso of=/dev/sdX bs=4M status=progress oflag=sync
   - **OpenSSH disabled & key-only by default:** `/etc/ssh/sshd_config.d/50-mahi-hardening.conf` enforces `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitEmptyPasswords no`, `X11Forwarding no`, and `MaxAuthTries 3`. `mahi-ssh on` opens rate-limited `ufw limit 22/tcp`, and `mahi-ssh off` disables SSH and closes port `22/tcp`.
   - **Default-deny firewall (`ufw`):** Hook `0150` enables `ufw.service` on boot with `DEFAULT_INPUT_POLICY="DROP"`, `DEFAULT_OUTPUT_POLICY="ACCEPT"`, and `DEFAULT_FORWARD_POLICY="DROP"`. Loopback, DHCPv4/v6, mDNS, and `RELATED,ESTABLISHED` traffic remain allowed by UFW's `before.rules`/`before6.rules`; open inbound lab listener ports explicitly with `sudo ufw allow <port>/tcp`.
 - **Performance Tuning:** `perf-mode [performance|balanced|powersave|status|--menu]`
-- **Packet Capture:** `ws-cap live -i eth0 -f "http or dns"` | `ws-cap save --gui` | `ws-cap analyze file.pcapng --http`
-- **Burp Suite Pro (Bring Your Own Licensed JAR):**
-  - *Included in the ISO:* Java 17 runtime (`openjdk-17-jre`), launcher (`/usr/local/bin/burpsuite-pro`), CLI companion (`/usr/local/bin/burp-cli`), XFCE menu entry (`burpsuite-pro.desktop`), tri-lingual missing-JAR prompts (`en` / `ur` / `roman-ur`), and per-user config scaffolding (`~/.BurpSuite/UserConfigPro.json`).
-  - *Not included in the ISO:* `burpsuite_pro.jar` is proprietary software owned by PortSwigger Ltd. Under PortSwigger's EULA (`https://portswigger.net/burp/eula`, clauses 2.1, 2.3(g)(i), and 2.3(i)), the licence is non-transferable and redistributing the software in whole or in part without prior written consent is prohibited. Neither `build.sh` nor Hook `0200` downloads or embeds the JAR.
-  - *Runtime installation (user-supplied):* Download your own licensed `burpsuite_pro.jar` from your PortSwigger account inside the live or installed OS, then run:
-    ```bash
-    sudo burp-cli install-jar /path/to/burpsuite_pro.jar
-    ```
-    (`burp-cli install-jar` validates that the file is a readable ZIP/JAR archive, installs it atomically to `/opt/burpsuite-pro/burpsuite_pro.jar` with mode `0644`, and never reads, prints, or stores license keys.)
-  - *Usage after installing your JAR:* `burpsuite-pro` | `burp-cli headless --project audit.burp` | `burp-cli scan https://target` | `burp-cli issues 1 --export report.json` | `burp-cli proxy --port 8080 --upstream 127.0.0.1:8081` (note: `burp-cli proxy` uses open-source `mitmproxy` and works without a Burp JAR).
 - **Verification & Pre-Build Audit:**
   - `python3 scripts/verify-bookworm-packages.py` — Audits every package in `config/package-lists/mahi.list.chroot` against Debian 12 (`bookworm`) indexes.
-  - `python3 -m pytest tests -v` — Runs syntax, schema, no-AI regression, bootloader, Calamares, tri-lingual, hardening, and `burp-cli` checks.
+  - `python3 -m pytest tests -v` — Runs syntax, schema, no-AI regression, bootloader, Calamares, tri-lingual, and hardening checks.
   - `bash ./scripts/smoke-test-iso.sh --iso ./mahi-live.iso --summary logs/smoke-summary-bios.json` — Headless QEMU runtime assertion suite against a built `mahi-live.iso` (exits 0/1 for CI).
   - `make -C kernel check` — Builds and runs the experimental Rust `no_std` kernel host unit tests and QEMU/OVMF serial boot test.
 
@@ -213,80 +199,6 @@ Attach or paste these exact files from `logs/`:
 
 The theme compiler uses `assets/boot-animation.mp4` at 12 fps by default. The build parses the script with Debian's Plymouth plugin and checks the generated initrd for the logo, plugin, script and every frame. Rebuild the media to pick up changes. Existing profiles can retain older XFCE and QTerminal settings.
 
-## 8. ISO Size Budget, Optional Heavy Packages & GitHub Releases
+## 8. Desktop edition
 
-GitHub Releases limits each individual release asset to **under 2 GiB** (`https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases`). The first green CI ISO build (`157df5a`) was **2.8 GB** because Hook `0200` previously embedded PortSwigger's ~600–650 MiB already-compressed `burpsuite_pro.jar`, `--apt-indices` and `--firmware-binary` were enabled, and chroot apt caches/docs/manpages/unused locales were unstripped.
-
-### Historical Debian 12 package size estimates before the edition split
-
-Computed directly from Debian 12 `bookworm` `Packages.gz` (`main`, `contrib`, `non-free`, `non-free-firmware`) using `python3 scripts/analyze-iso-size.py --top 15`:
-
-| Dependency Closure (`required` + `important` + 146 manifest packages) | Packages | `.deb` Download Size | Uncompressed `Installed-Size` |
-| --- | ---: | ---: | ---: |
-| `Depends` only (`--apt-recommends false` baseline) | 1,178 | 1,020.3 MiB | 4,560.4 MiB |
-| `Depends` + `Recommends` (current `--apt-recommends true`) | 1,780 | 1,393.0 MiB | 6,253.5 MiB |
-| **Recommends delta alone** | **+602** | **+372.6 MiB** | **+1,693.1 MiB** |
-
-#### Largest Manifest Entries by Unique Removal Savings (`Depends + Recommends`)
-
-| Manifest Package | Unique Savings (`Installed-Size`) | Unique Savings (`.deb` `Size`) | Unique Pkgs | Full Subtree (`Installed-Size`) | Primary Weight Drivers |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `hashcat` | 765.8 MiB | 112.1 MiB | 31 | 1,264.0 MiB | `llvm-15-dev` (287M), `libpocl2` (80M), `libclang-common-15-dev` (66.5M) |
-| `binwalk` | 550.3 MiB | 87.3 MiB | 108 | 1,526.2 MiB | Recommends pull `libboost1.74-dev` (135M), `python3-scipy` (61M), `libopenblas-pthread-dev` (56M); Depends-only is just 68.0 MiB |
-| `golang` | 443.4 MiB | 77.4 MiB | 8 | 495.5 MiB | `golang-1.19-go` (326.9M), `golang-1.19-src` (115.8M) |
-| `firefox-esr` | 270.7 MiB | 72.7 MiB | 1 | 674.0 MiB | Core GUI browser (`firefox-esr`) |
-| `docker.io` | 256.8 MiB | 63.7 MiB | 14 | 540.9 MiB | `docker.io` (144.1M), `containerd` (96.1M) |
-| `calamares-settings-debian` | 198.4 MiB | 39.9 MiB | 163 | 1,173.4 MiB | Core Qt5/KF5 disk installer |
-| `openjdk-17-jre` | 192.2 MiB | 44.1 MiB | 7 | 785.0 MiB | JVM runtime (required if user brings `burpsuite_pro.jar`) |
-| `zenity` | 183.6 MiB | 50.4 MiB | 58 | 744.7 MiB | Pulls `libwebkit2gtk-4.1-0` (90.4M) + `pocketsphinx-en-us` (36M) |
-| `xfce4` | 106.6 MiB | 30.8 MiB | 60 | 946.4 MiB | Core XFCE4 desktop environment |
-| `firmware-iwlwifi` | 80.4 MiB | 8.9 MiB | 1 | 80.4 MiB | Intel Wi-Fi firmware blobs |
-| `firmware-atheros` | 59.6 MiB | 16.0 MiB | 1 | 59.6 MiB | Qualcomm/Atheros Wi-Fi firmware blobs |
-| `mitmproxy` | 46.1 MiB | 9.1 MiB | 28 | 227.6 MiB | Python + Rust TLS proxy (`burp-cli proxy`) |
-| `fonts-noto-core` | 41.6 MiB | 11.6 MiB | 1 | 41.6 MiB | Multilingual/Urdu typography |
-| `cmake` | 38.9 MiB | 10.4 MiB | 4 | 112.1 MiB | C/C++ build system |
-| `xfce4-goodies` | 37.0 MiB | 10.3 MiB | 49 | 1,179.5 MiB | Extra XFCE panel plugins |
-
-### Safe Changes Applied Now vs. Estimated ISO Impact
-
-- **Applied now (safe, zero tool removals):**
-  1. Removed proprietary `burpsuite_pro.jar` download/embedding from Hook `0200` and `build.sh`.
-  2. Set `--apt-indices false` and `--firmware-binary false` in `build.sh` (keeping `--compression xz`, `--apt-recommends true`, and `--firmware-chroot true`).
-  3. Added `config/hooks/live/9900-cleanup-iso-size.hook.chroot` to clean APT package caches/lists, strip `/usr/share/man`, `/usr/share/info`, `/usr/share/lintian`, non-`copyright` files under `/usr/share/doc` (preserving every `/usr/share/doc/*/copyright`), and non-`en*`/`ur*` locale files under `/usr/share/locale`.
-- **Estimated ISO size (UNVERIFIED — estimate only until rebuilt in CI):**
-  - Observed before (`157df5a`): **2.8 GB** (with ~600–650 MiB uncompressible `burpsuite_pro.jar`).
-  - Estimated after the safe changes above: **~1.95–2.15 GB** (may sit near or slightly above the 1.9 GiB / 2 GiB single-file limit).
-
-### Optional Heavy Packages & Flags (Proposed Only — NOT Applied)
-
-None of the following open-source packages or flags have been removed/changed yet. Adopting any of them requires an explicit decision:
-
-| Optional Change | Uncompressed Savings (`Installed-Size`) | `.deb` Savings | Trade-off |
-| --- | ---: | ---: | --- |
-| `--apt-recommends false` (restoring required XFCE/desktop recommends explicitly) | Up to 1,693.1 MiB | Up to 372.6 MiB | Cuts `binwalk` from 1,526 MiB to 68 MiB and trims ~600 indirect packages; must re-test GUI/sound/printing/network-manager in QEMU |
-| `--firmware-chroot false` (keep explicit `firmware-*` packages in `mahi.list.chroot`) | Varies (hundreds of MiB) | Varies | Debian `live-build` `chroot_firmware` installs *every* package in `non-free-firmware` when enabled; disabling leaves only the explicit Wi-Fi/realtek/linux firmware packages listed in `mahi.list.chroot` |
-| Remove `hashcat` | 765.8 MiB | 112.1 MiB | Drops GPU/OpenCL password recovery (`pocl`/`llvm-15-dev`); `john` and `hydra` remain installed |
-| Remove `binwalk` | 550.3 MiB | 87.3 MiB | Drops firmware extraction tool (or keep it if `--apt-recommends false` is enabled, where it costs only 68 MiB) |
-| Remove `golang` | 443.4 MiB | 77.4 MiB | Drops Go compiler toolchain (`python3`, `gcc`, `g++`, `make` remain installed) |
-| Remove `docker.io` | 256.8 MiB | 63.7 MiB | Drops local container engine (also removes need for `docker` group in Calamares) |
-| Remove `zenity` | 183.6 MiB | 50.4 MiB | Drops WebKit2GTK pull; `perf-mode --menu` and `burpsuite-pro` already fall back to CLI / `notify-send` |
-| Remove `ffmpeg` from live manifest | 50.0 MiB (`Depends`-only, 45 pkgs) | 16.5 MiB | `ffmpeg` is required on the *build host* for Plymouth generation, not inside the live OS unless you transcode video inside the live session |
-
-### Publishing a GitHub Release (`.github/workflows/publish-iso-release.yml`)
-
-After `.github/workflows/iso.yml` succeeds and passes both BIOS and UEFI smoke tests, dispatch **Publish Mahi OS ISO Release** manually with the workflow `run_id` and a `tag` (e.g. `v1.0.0`):
-- **Draft by default:** `publish_public` defaults to `false`, creating a **Draft** GitHub Release (`--draft`) so you can inspect the checksums and release notes before publishing.
-- Download either `mahi-live-iso-<run_id>` or `mahi-installer-iso-<run_id>` from the ISO workflow. The release workflow requires both.
-- Each verified image is named `mahi-<edition>-<tag>.iso`. Images larger than 1900 MiB are split independently. Follow the commands for your chosen edition in the release notes to verify its parts, concatenate and check its SHA256.
-
----
-
-## 9. SECURITY / LEGAL
-
-- **Authorized Use Only:** Mahi OS bundles open-source network diagnostics, packet capture, and security testing utilities intended strictly for authorized security assessments, research, education, and system administration on systems and networks you own or have explicit written permission to test.
-- **No Redistribution of Proprietary Software:** Mahi OS does not bundle or redistribute third-party proprietary software. In particular, PortSwigger's Burp Suite Professional (`burpsuite_pro.jar`) is excluded from the repository, build pipeline, and ISO in accordance with PortSwigger's End User Licence Agreement (`https://portswigger.net/burp/eula`, clauses 2.1, 2.3(g)(i), and 2.3(i)). Users must obtain and manage their own licences directly from each vendor.
-- **Open-Source Package Licences & Copyright Preservation:** All bundled OS packages come from official Debian 12 (`bookworm`) repositories (`main`, `contrib`, `non-free`, `non-free-firmware`), and `9900-cleanup-iso-size.hook.chroot` explicitly retains every `/usr/share/doc/*/copyright` file in the image.
-- **Informational Notice Only:** This section summarizes project policy and linked primary vendor/platform terms (PortSwigger EULA: `https://portswigger.net/burp/eula`; GitHub Releases limits: `https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases`) and does not constitute legal advice.
-
-
-
+These builds use the desktop package list, with XFCE, developer tools, English and Urdu input, and the MAHI boot theme. The security testing suite and its launchers are excluded. The Live and Installer jobs each upload their own ISO and checksum to GitHub Actions.

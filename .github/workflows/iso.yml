@@ -1,8 +1,10 @@
-name: Mahi OS ISO Build & Smoke Test
+name: MAHI Desktop Live and Installer builds
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - 'build/mahi-desktop-*'
     tags:
       - 'v*'
 
@@ -15,7 +17,7 @@ concurrency:
 
 jobs:
   build-and-smoke-iso:
-    name: Debian 12 / ${{ matrix.edition }}
+    name: MAHI Desktop / ${{ matrix.edition }}
     strategy:
       fail-fast: false
       matrix:

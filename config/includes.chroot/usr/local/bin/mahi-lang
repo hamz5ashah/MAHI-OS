@@ -105,22 +105,6 @@ def update_user_desktop_entries(catalog: dict, home_dir: Path | None = None) -> 
             "Settings;System;",
             None,
         ),
-        "mahi-recon.desktop": (
-            menu.get("recon_title", "Recon Console (Nmap + Masscan)"),
-            menu.get("recon_desc", "Interactive network reconnaissance terminal"),
-            "qterminal -e zsh -ic 'echo \"ماہی Recon Console — nmap / masscan / tshark ready\"; exec zsh'",
-            "utilities-terminal",
-            "Network;Security;",
-            None,
-        ),
-        "burpsuite-pro.desktop": (
-            menu.get("burp_title", "Burp Suite Professional"),
-            menu.get("burp_desc", "Web application security scanner and intercepting proxy"),
-            "/usr/local/bin/burpsuite-pro",
-            "security-high",
-            "Network;Security;Development;",
-            None,
-        ),
         "mahi-perf.desktop": (
             menu.get("perf_title", "Performance Governor"),
             menu.get("perf_desc", "Switch CPU governor and power profile"),

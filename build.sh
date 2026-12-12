@@ -213,7 +213,7 @@ verify_media() {
     local initrd frame asset theme=usr/share/plymouth/themes/mahi-boot
     local -a initrds=(binary/live/initrd.img-*)
     for initrd in "${initrds[@]}"; do
-        lsinitramfs "$initrd" > initrd-files.txt
+        lsinitramfs "$initrd" | sed 's|^\./||' > initrd-files.txt
         grep -Fxq "$theme/mahi-boot.script" initrd-files.txt
         grep -Fxq "$theme/logo.png" initrd-files.txt
         grep -Eq '/plymouth/script.so$' initrd-files.txt

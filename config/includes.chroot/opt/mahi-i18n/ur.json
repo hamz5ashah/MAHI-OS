@@ -7,7 +7,7 @@
   "ibus_engine": "xkb:pk:urd-phonetic:urd",
   "panel_badge": "اردو",
   "os_name": "ماہی",
-  "tagline": "ڈوئل گرافیکل اور کمانڈ لائن سیکیورٹی ورک اسٹیشن",
+  "tagline": "MAHI Desktop | XFCE + CLI",
   "notifications": {
     "lang_switched_title": "ماہی زبان تبدیل ہو گئی",
     "lang_switched_body": "سسٹم کی زبان اردو (RTL) پر منتقل کر دی گئی ہے۔ کی بورڈ: Alt+Shift",
@@ -17,10 +17,6 @@
   "menu": {
     "lang_title": "زبان تبدیل کریں",
     "lang_desc": "انگریزی، اردو اور رومن اردو کے درمیان انتخاب کریں",
-    "recon_title": "ریکون کنسول (Nmap + Masscan)",
-    "recon_desc": "نیٹ ورک اسکیننگ اور تجزیہ ٹرمینل",
-    "burp_title": "برپ سوٹ پروفیشنل",
-    "burp_desc": "ویب ایپلیکیشن سیکیورٹی اسکینر اور پراکسی (اپنا لائسنس یافتہ JAR فراہم کریں)",
     "perf_title": "پرفارمنس گورنر",
     "perf_desc": "سی پی یو پاور اور رفتار کی پروفائل تبدیل کریں",
     "installer_title": "ماہی انسٹال کریں",
@@ -31,11 +27,6 @@
     "prompt_choose_lang": "ماہی کے لیے سسٹم کی زبان منتخب کریں:",
     "aborted": "صارف کی جانب سے کارروائی منسوخ کر دی گئی۔",
     "gui_cancel": "منسوخ کریں",
-    "gui_apply": "لاگو کریں",
-    "burp_missing_title": "برپ سوٹ پروفیشنل JAR انسٹال نہیں ہے",
-    "burp_missing_body": "برپ سوٹ پروفیشنل PortSwigger کا ملکیتی سافٹ ویئر ہے اور ماہی میں شامل نہیں ہے۔ براہِ کرم اپنے PortSwigger اکاؤنٹ سے اپنا لائسنس یافتہ JAR ڈاؤن لوڈ کر کے انسٹال کریں۔",
-    "burp_install_hint": "اپنا لائسنس یافتہ JAR انسٹال کرنے کے لیے چلائیں: sudo burp-cli install-jar /path/to/burpsuite_pro.jar",
-    "burp_invalid_jar": "غلط JAR فائل: فراہم کردہ فائل درست ZIP/JAR آرکائیو نہیں ہے۔",
-    "burp_installed_ok": "آپ کی برپ سوٹ پروفیشنل JAR فائل انسٹال ہو گئی ہے:"
+    "gui_apply": "لاگو کریں"
   }
 }

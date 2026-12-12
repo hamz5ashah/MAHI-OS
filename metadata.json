@@ -1,6 +1,6 @@
 {
   "name": "ماہی",
-  "description": "Debian 12 live-build x86_64 Linux OS project (mahi-live.iso and mahi-installer.iso) with dual GUI/CLI architecture, tri-lingual English/Urdu/Roman Urdu support, security tools, Plymouth video boot splash, and Calamares installer.",
+  "description": "Debian 12 live-build x86_64 Linux OS project (mahi-live.iso and mahi-installer.iso) with dual GUI/CLI architecture, tri-lingual English/Urdu/Roman Urdu support, XFCE desktop, Plymouth video boot splash, and Calamares installer.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

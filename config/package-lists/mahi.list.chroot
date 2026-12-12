@@ -1,6 +1,6 @@
 # ==============================================================================
 # ماہی (mahi-live.iso and mahi-installer.iso) — Complete Debian Package Manifest
-# Kernel, Firmware, Performance, Offensive Security, Dual GUI/CLI, Tri-Lingual
+# Kernel, Firmware, Performance, Dual GUI/CLI, Tri-Lingual
 # ==============================================================================
 
 # --- Core Kernel, Live Boot, Systemd & Non-Free Hardware Firmware ---
@@ -66,22 +66,8 @@ nano
 ffmpeg
 pngquant
 
-# --- Recon & Network Security ---
-nmap
-masscan
-netdiscover
-arp-scan
-whois
-dnsrecon
+# --- Desktop networking and everyday utilities ---
 dnsutils
-tcpdump
-wireshark
-tshark
-netcat-traditional
-socat
-proxychains4
-tor
-torbrowser-launcher
 openvpn
 wireguard-tools
 openssh-server
@@ -90,30 +76,11 @@ iproute2
 iputils-ping
 traceroute
 mtr-tiny
-
-# --- Web & Application Security ---
-sqlmap
-ffuf
-gobuster
-nikto
-wfuzz
-mitmproxy
 curl
 wget
 httpie
 jq
-# openjdk-21-jre is not in Debian 12 (bookworm); openjdk-17-jre is bookworm's default LTS JRE
 openjdk-17-jre
-
-# --- Wireless, Password & Binary Exploitation ---
-aircrack-ng
-hcxdumptool
-hashcat
-john
-hydra
-medusa
-binwalk
-# Note: radare2 is not packaged in Debian 12 (bookworm); gdb, binwalk, strace, ltrace, lsof are included
 strace
 ltrace
 lsof
